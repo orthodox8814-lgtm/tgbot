@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Задачи</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg0: #ffffff; --text0: #111114; --hint0: #8e8e93; --card0: #f2f2f6; --accent0: #2f7cf6; --onaccent0: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg0: #0e0e10; --text0: #f2f2f4; --hint0: #8a8a90; --card0: #1b1b1f; --accent0: #4c8dff; }
+  }
+  :root {
+    --bg: var(--tg-theme-bg-color, var(--bg0));
+    --text: var(--tg-theme-text-color, var(--text0));
+    --hint: var(--tg-theme-hint-color, var(--hint0));
+    --card: var(--tg-theme-secondary-bg-color, var(--card0));
+    --accent: var(--tg-theme-button-color, var(--accent0));
+    --onaccent: var(--tg-theme-button-text-color, var(--onaccent0));
+    --danger: var(--tg-theme-destructive-text-color, #e5484d);
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    padding: 20px 18px calc(110px + env(safe-area-inset-bottom));
+    max-width: 560px; margin: 0 auto; min-height: 100vh;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+  /* шапка */
+  .date { color: var(--hint); font-size: 14px; text-transform: lowercase; }
+  h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0 14px; }
+  .progress { height: 4px; border-radius: 4px; background: var(--card); overflow: hidden; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .5s ease; }
+  .meta { display: flex; justify-content: space-between; color: var(--hint); font-size: 13px; margin-top: 8px; }
+
+  /* баннер фокуса */
+  .focus-pill {
+    display: none; margin-top: 18px; padding: 12px 14px; border-radius: var(--radius);
+    background: var(--accent); color: var(--onaccent); width: 100%; text-align: left;
+    font-weight: 600; justify-content: space-between; align-items: center;
+  }
+  .focus-pill.on { display: flex; }
+
+  /* группы и задачи */
+  .group { margin-top: 26px; }
+  .group h2 { font-size: 13px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 6px 2px; }
+  .group.overdue h2 { color: var(--danger); }
+  .task {
+    display: flex; align-items: center; gap: 12px; padding: 12px 2px;
+    border-bottom: 1px solid color-mix(in srgb, var(--hint) 18%, transparent);
+    transition: opacity .3s, transform .3s;
+  }
+  .task:last-child { border-bottom: 0; }
+  .check {
+    flex: none; width: 24px; height: 24px; border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--hint) 70%, transparent);
+    display: grid; place-items: center; transition: background .2s, border-color .2s;
+  }
+  .check svg { width: 14px; height: 14px; opacity: 0; transition: opacity .2s; }
+  .task.is-done .check, .task.completing .check { background: var(--accent); border-color: var(--accent); }
+  .task.is-done .check svg, .task.completing .check svg { opacity: 1; }
+  .task.completing { opacity: .4; transform: translateX(6px); }
+  .body { flex: 1; min-width: 0; }
+  .t { overflow-wrap: anywhere; }
+  .task.is-done .t { text-decoration: line-through; color: var(--hint); }
+  .due { font-size: 13px; color: var(--hint); margin-top: 2px; }
+  .overdue .due { color: var(--danger); }
+  .act { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--hint); }
+  .act:active { background: var(--card); }
+  .act svg { width: 18px; height: 18px; }
+  .play { color: var(--accent); }
+
+  .empty { text-align: center; color: var(--hint); margin-top: 70px; }
+  .empty b { display: block; font-size: 40px; margin-bottom: 8px; }
+  .toggle { color: var(--hint); font-size: 14px; margin-top: 24px; }
+
+  /* поле ввода снизу */
+  .composer {
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, var(--bg) 70%, transparent);
+  }
+  .composer form { max-width: 560px; margin: 0 auto; display: flex; gap: 8px; }
+  .composer input {
+    flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--card);
+    border: 0; outline: 0; border-radius: 22px; padding: 12px 16px;
+  }
+  .composer input::placeholder { color: var(--hint); }
+  .composer button {
+    flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--onaccent);
+    display: grid; place-items: center; transition: transform .15s;
+  }
+  .composer button:active { transform: scale(.92); }
+  .composer button svg { width: 22px; height: 22px; }
+
+  /* экран фокуса */
+  .focus {
+    position: fixed; inset: 0; background: var(--bg); z-index: 10;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px;
+    opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  .focus.on { opacity: 1; pointer-events: auto; }
+  .ring { position: relative; width: 260px; height: 260px; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 6; }
+  .ring .track { stroke: var(--card); }
+  .ring .bar { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .3s linear; }
+  .ring .time {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    font-size: 56px; font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+  }
+  .focus .kind { color: var(--hint); font-size: 14px; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 18px; }
+  .focus .ftask { font-size: 20px; font-weight: 600; text-align: center; margin: 22px 0 30px; max-width: 320px; overflow-wrap: anywhere; }
+  .focus .btns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .btn { padding: 13px 22px; border-radius: 24px; background: var(--card); font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--onaccent); }
+  .focus .hide { position: absolute; top: 18px; right: 18px; color: var(--hint); font-size: 15px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
+    background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 20px; font-size: 14px;
+    opacity: 0; transition: .25s; pointer-events: none; z-index: 20; white-space: nowrap;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .demo { position: fixed; top: 8px; right: 10px; font-size: 11px; color: var(--hint); background: var(--card); padding: 3px 8px; border-radius: 10px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="date" id="date"></div>
+    <h1 id="title">…</h1>
+    <div class="progress"><div id="bar"></div></div>
+    <div class="meta"><span id="doneCount"></span><span id="streak"></span></div>
+    <button class="focus-pill" id="pill"><span id="pillText"></span><span id="pillTime"></span></button>
+  </header>
+
+  <main id="list"></main>
+
+  <div class="composer">
+    <form id="addForm" autocomplete="off">
+      <input id="inp" placeholder="15:30 позвонить клиенту" enterkeyhint="done" maxlength="500">
+      <button type="submit" aria-label="Добавить">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </form>
+  </div>
+
+  <section class="focus" id="focus">
+    <button class="hide" id="hideFocus">Свернуть</button>
+    <div class="kind" id="fKind">Фокус</div>
+    <div class="ring">
+      <svg viewBox="0 0 260 260"><circle class="track" cx="130" cy="130" r="120"/><circle class="bar" id="ringBar" cx="130" cy="130" r="120"/></svg>
+      <div class="time" id="fTime">25:00</div>
+    </div>
+    <div class="ftask" id="fTask"></div>
+    <div class="btns" id="fBtns"></div>
+  </section>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+const DEMO = !tg || !tg.initData;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('bg_color'); } catch (e) {} }
+
+const $ = (id) => document.getElementById(id);
+const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"/></svg>';
+const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const RING_C = 2 * Math.PI * 120;
+$('ringBar').style.strokeDasharray = RING_C;
+
+let S = { open: [], done: [], streak: 0, focus: null };
+let clockSkew = 0;          // разница часов сервер/клиент
+let focusHidden = false;
+let showDone = false;
+
+const haptic = (kind) => {
+  try {
+    if (kind === 'ok') tg.HapticFeedback.notificationOccurred('success');
+    else if (kind === 'warn') tg.HapticFeedback.notificationOccurred('warning');
+    else tg.HapticFeedback.impactOccurred('light');
+  } catch (e) {}
+};
+
+function toast(msg) {
+  const el = $('toast'); el.textContent = msg; el.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200);
+}
+
+const plural = (n, a, b, c) => {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? a : (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c);
+};
+const nowSec = () => Date.now() / 1000 + clockSkew;
+
+// ------------------------------------------------------------------ API
+async function api(path, body) {
+  if (DEMO) return demoApi(path, body || {});
+  const res = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'X-Init-Data': tg.initData, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Ошибка сервера');
+  return data;
+}
+
+async function call(path, body) {
+  try {
+    const data = await api(path, body);
+    if (data.now) clockSkew = data.now - Date.now() / 1000;
+    S = data; render();
+    return true;
+  } catch (e) { haptic('warn'); toast(e.message || 'Нет связи'); return false; }
+}
+
+// ------------------------------------------------------------------ рендер
+const dayKey = (d) => d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+const hm = (d) => d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+function fmtDue(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
+  if (dayKey(d) === dayKey(now)) return hm(d);
+  if (dayKey(d) === dayKey(tomorrow)) return 'завтра, ' + hm(d);
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', ' + hm(d);
+}
+
+function taskRow(t, opts = {}) {
+  const row = document.createElement('div');
+  row.className = 'task' + (opts.done ? ' is-done' : '');
+  const check = document.createElement('button');
+  check.className = 'check'; check.innerHTML = ICON_CHECK; check.setAttribute('aria-label', 'Готово');
+  const body = document.createElement('div'); body.className = 'body';
+  const txt = document.createElement('div'); txt.className = 't'; txt.textContent = t.text;
+  body.appendChild(txt);
+  if (t.due && !opts.done) {
+    const due = document.createElement('div'); due.className = 'due'; due.textContent = fmtDue(t.due);
+    body.appendChild(due);
+  }
+  row.append(check, body);
+  if (!opts.done) {
+    const play = document.createElement('button');
+    play.className = 'act play'; play.innerHTML = ICON_PLAY; play.setAttribute('aria-label', 'Фокус');
+    play.onclick = () => { haptic(); focusHidden = false; call(`/api/tasks/${t.id}/focus`, { minutes: 25 }); };
+    const del = document.createElement('button');
+    del.className = 'act'; del.innerHTML = ICON_X; del.setAttribute('aria-label', 'Удалить');
+    del.onclick = () => confirmAsk('Удалить задачу?', () => { haptic(); call(`/api/tasks/${t.id}/delete`, {}); });
+    row.append(play, del);
+    check.onclick = () => {
+      row.classList.add('completing'); haptic('ok');
+      setTimeout(() => call(`/api/tasks/${t.id}/done`, {}), 320);
+    };
+  }
+  return row;
+}
+
+function group(title, items, cls, opts) {
+  if (!items.length) return null;
+  const g = document.createElement('section'); g.className = 'group ' + (cls || '');
+  const h = document.createElement('h2'); h.textContent = title; g.appendChild(h);
+  items.forEach((t) => g.appendChild(taskRow(t, opts)));
+  return g;
+}
+
+function render() {
+  const now = new Date(), n = nowSec();
+  const todayEnd = new Date(now); todayEnd.setHours(23, 59, 59, 999);
+  const overdue = [], today = [], later = [], noTime = [];
+  for (const t of S.open) {
+    if (!t.due) noTime.push(t);
+    else if (t.due < n) overdue.push(t);
+    else if (t.due * 1000 <= todayEnd) today.push(t);
+    else later.push(t);
+  }
+  const todayCount = overdue.length + today.length + noTime.length;
+  const doneN = S.done.length;
+
+  $('date').textContent = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('title').textContent = S.open.length === 0
+    ? (doneN ? 'Всё сделано' : 'Чисто. Что дальше?')
+    : todayCount === 0 ? 'На сегодня пусто'
+    : `${todayCount} ${plural(todayCount, 'задача', 'задачи', 'задач')} на сегодня`;
+  const total = doneN + todayCount;
+  $('bar').style.width = total ? (doneN / total * 100) + '%' : '0';
+  $('doneCount').textContent = `Сделано сегодня: ${doneN}`;
+  $('streak').textContent = S.streak ? `🔥 ${S.streak} ${plural(S.streak, 'день', 'дня', 'дней')} подряд` : '';
+
+  const list = $('list'); list.innerHTML = '';
+  if (!S.open.length && !doneN) {
+    list.innerHTML = '<div class="empty"><b>☕</b>Добавь первую задачу внизу.<br>Можно со временем: «через 30м отчёт»</div>';
+  }
+  [group('Просрочено', overdue, 'overdue'), group('Сегодня', today), group('Без времени', noTime), group('Позже', later)]
+    .forEach((g) => g && list.appendChild(g));
+  if (doneN) {
+    const tgl = document.createElement('button'); tgl.className = 'toggle';
+    tgl.textContent = (showDone ? 'Скрыть' : 'Показать') + ` сделанные (${doneN})`;
+    tgl.onclick = () => { showDone = !showDone; render(); };
+    list.appendChild(tgl);
+    if (showDone) list.appendChild(group('Сделано сегодня', S.done, '', { done: true }));
+  }
+  renderFocus();
+}
+
+// ------------------------------------------------------------------ фокус
+let lastShownEnded = false;
+function renderFocus() {
+  const f = S.focus;
+  const ended = f && f.until <= nowSec();
+  if (!f) { $('focus').classList.remove('on'); $('pill').classList.remove('on'); return; }
+
+  const left = Math.max(0, f.until - nowSec());
+  const mm = String(Math.floor(left / 60)).padStart(2, '0'), ss = String(Math.floor(left % 60)).padStart(2, '0');
+  const isBreak = f.kind === 'break';
+  $('fTime').textContent = `${mm}:${ss}`;
+  $('ringBar').style.strokeDashoffset = RING_C * (1 - left / f.total);
+  $('fKind').textContent = ended ? 'Время вышло' : (isBreak ? 'Перерыв' : 'Фокус');
+  $('fTask').textContent = f.task ? f.task.text : (isBreak ? 'Отдохни и возвращайся' : 'Просто работай');
+  $('pillText').textContent = (isBreak ? '☕ Перерыв' : '🎯 ') + (f.task && !isBreak ? f.task.text : '');
+  $('pillTime').textContent = `${mm}:${ss}`;
+
+  if (ended !== lastShownEnded || !$('fBtns').childElementCount) {
+    lastShownEnded = ended;
+    const btns = $('fBtns'); btns.innerHTML = '';
+    const mk = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = label; b.onclick = fn; btns.appendChild(b); };
+    if (f.task && !isBreak) mk('Готово', 'primary', () => { haptic('ok'); call(`/api/tasks/${f.task.id}/done`, {}); });
+    if (ended) {
+      haptic('warn');
+      mk('Ещё 25 мин', f.task ? '' : 'primary', () => {
+        haptic(); f.task ? call(`/api/tasks/${f.task.id}/focus`, { minutes: 25 }) : call('/api/focus/start', { minutes: 25 });
+      });
+      mk('Закрыть', '', () => { S.focus = null; render(); call('/api/state'); });
+    } else {
+      mk(isBreak ? 'Пропустить' : 'Стоп', '', () => { haptic(); call('/api/focus/stop', {}); });
+    }
+  }
+  $('focus').classList.toggle('on', !focusHidden || ended);
+  $('pill').classList.toggle('on', focusHidden && !ended);
+}
+$('hideFocus').onclick = () => { focusHidden = true; renderFocus(); };
+$('pill').onclick = () => { focusHidden = false; renderFocus(); };
+
+// ------------------------------------------------------------------ события
+$('addForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('inp').value.trim();
+  if (!text) return;
+  haptic();
+  $('inp').value = '';
+  if (!(await call('/api/tasks', { text }))) $('inp').value = text;
+};
+
+function confirmAsk(msg, fn) {
+  if (DEMO) return fn();
+  if (tg.showConfirm) tg.showConfirm(msg, (ok) => ok && fn());
+  else if (confirm(msg)) fn();
+}
+
+setInterval(() => { if (S.focus) renderFocus(); }, 250);
+setInterval(render, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) call('/api/state'); });
+
+// ------------------------------------------------------------------ демо-режим (вне Telegram)
+let demo;
+function demoApi(path, body) {
+  const t0 = Date.now() / 1000;
+  if (!demo) {
+    demo = { id: 10, focus: null, streak: 4, open: [
+      { id: 1, text: 'Ответить на письма клиентов', due: t0 - 1800 },
+      { id: 2, text: 'Созвон с командой', due: t0 + 3 * 3600 },
+      { id: 3, text: 'Дописать отчёт за ноябрь', due: null },
+      { id: 4, text: 'Сходить в зал', due: t0 + 26 * 3600 },
+    ], done: [{ id: 5, text: 'Разобрать задачи на неделю', done_at: t0 - 7200 }] };
+  }
+  const find = (id) => demo.open.find((t) => t.id === id);
+  let m;
+  if (path === '/api/tasks') {
+    let text = body.text, due = null;
+    if ((m = text.match(/^(?:через\s+)?(\d+)\s*(м|мин\S*|ч|час\S*)\s+(.+)$/i))) {
+      due = t0 + +m[1] * (m[2][0].toLowerCase() === 'ч' ? 3600 : 60); text = m[3];
+    } else if ((m = text.match(/^(\d{1,2}):(\d{2})\s+(.+)$/))) {
+      const d = new Date(); d.setHours(+m[1], +m[2], 0, 0);
+      if (d.getTime() / 1000 <= t0) d.setDate(d.getDate() + 1);
+      due = d.getTime() / 1000; text = m[3];
+    }
+    demo.open.push({ id: ++demo.id, text, due });
+  } else if ((m = path.match(/^\/api\/tasks\/(\d+)\/(\w+)$/))) {
+    const t = find(+m[1]);
+    if (m[2] === 'done') {
+      demo.open = demo.open.filter((x) => x !== t); demo.done.unshift({ ...t, done_at: t0 });
+      if (demo.focus && demo.focus.task && demo.focus.task.id === t.id) demo.focus = null;
+    } else if (m[2] === 'delete') demo.open = demo.open.filter((x) => x !== t);
+    else if (m[2] === 'focus') demo.focus = { until: t0 + 25 * 60, total: 25 * 60, kind: 'focus', task: { id: t.id, text: t.text } };
+  } else if (path === '/api/focus/start') {
+    demo.focus = { until: t0 + 25 * 60, total: 25 * 60, kind: 'focus', task: null };
+  } else if (path === '/api/focus/stop') demo.focus = null;
+  if (demo.focus && demo.focus.until <= t0 - 1) demo.focus = null;
+  return Promise.resolve(JSON.parse(JSON.stringify({
+    open: demo.open.slice().sort((a, b) => (a.due == null) - (b.due == null) || (a.due || 0) - (b.due || 0)),
+    done: demo.done, streak: demo.streak, focus: demo.focus, now: t0,
+  })));
+}
+
+if (DEMO) { const b = document.createElement('div'); b.className = 'demo'; b.textContent = 'демо'; document.body.appendChild(b); }
+call('/api/state');
+</script>
+</body>
+</html>

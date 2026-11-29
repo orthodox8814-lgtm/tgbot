@@ -1,0 +1,723 @@
+"""
+Telegram-бот «Пинатель»: задачи, напоминания и давление, пока не сделаешь.
+
+Запуск:
+    pip install "python-telegram-bot[job-queue]>=21" aiohttp
+    export BOT_TOKEN=123456:ABC...
+    python bot.py
+"""
+import hashlib
+import hmac
+import json
+import logging
+import os
+import random
+import re
+import sqlite3
+import time
+import urllib.parse
+from datetime import date, datetime, time as dtime, timedelta
+from zoneinfo import ZoneInfo
+
+from aiohttp import web
+from telegram import (
+    InlineKeyboardButton as B, InlineKeyboardMarkup as M, MenuButtonWebApp, Update, WebAppInfo,
+)
+from telegram.ext import (
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+    MessageHandler, filters,
+)
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("bot")
+
+TOKEN = os.environ.get("BOT_TOKEN", "")
+DB_PATH = os.environ.get("DB_PATH", "tasks.db")
+FOCUS_MIN = 25
+IDLE_HOURS = 2  # сколько часов без закрытых задач в рабочее время = повод пнуть
+WEBAPP_URL = os.environ.get("WEBAPP_URL", "").rstrip("/")  # публичный https-адрес мини-приложения
+WEB_PORT = int(os.environ.get("WEB_PORT", "8080"))
+WEBAPP_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp.html")
+
+# ---------------------------------------------------------------- база данных
+db = sqlite3.connect(DB_PATH, check_same_thread=False)
+db.row_factory = sqlite3.Row
+db.executescript("""
+CREATE TABLE IF NOT EXISTS users(
+    chat_id   INTEGER PRIMARY KEY,
+    tz        TEXT    DEFAULT 'Europe/Moscow',
+    morning   TEXT    DEFAULT '09:00',
+    evening   TEXT    DEFAULT '21:00',
+    nag       INTEGER DEFAULT 10,      -- повтор напоминания, мин
+    work_from INTEGER DEFAULT 10,
+    work_to   INTEGER DEFAULT 19
+);
+CREATE TABLE IF NOT EXISTS tasks(
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER,
+    text    TEXT,
+    due     INTEGER,                   -- unix-время напоминания или NULL
+    status  TEXT DEFAULT 'open',       -- open / done / deleted
+    created INTEGER,
+    done_at INTEGER,
+    nags    INTEGER DEFAULT 0
+);
+""")
+db.commit()
+
+
+def q(sql, *args):
+    cur = db.execute(sql, args)
+    db.commit()
+    return cur
+
+
+def get_user(chat_id):
+    row = q("SELECT * FROM users WHERE chat_id=?", chat_id).fetchone()
+    if not row:
+        q("INSERT INTO users(chat_id) VALUES(?)", chat_id)
+        row = q("SELECT * FROM users WHERE chat_id=?", chat_id).fetchone()
+    return row
+
+
+def tz_of(chat_id):
+    return ZoneInfo(get_user(chat_id)["tz"])
+
+
+def get_task(tid):
+    return q("SELECT * FROM tasks WHERE id=?", tid).fetchone()
+
+
+def open_tasks(chat_id):
+    return q("SELECT * FROM tasks WHERE chat_id=? AND status='open' "
+             "ORDER BY due IS NULL, due, id", chat_id).fetchall()
+
+
+def day_start_ts(chat_id, days_ago=0):
+    tz = tz_of(chat_id)
+    d = datetime.now(tz).date() - timedelta(days=days_ago)
+    return int(datetime.combine(d, dtime(0, 0), tzinfo=tz).timestamp())
+
+
+# ------------------------------------------------------------ разбор времени
+UNIT_RE = r"(м|мин|минут[уы]?|ч|час|часа|часов)"
+
+
+def parse_when(s, tz, now=None):
+    """Возвращает (datetime | None, текст задачи).
+
+    Понимает: «через 30м …», «2ч …», «15:30 …», «завтра 10:00 …»,
+    «послезавтра …», «05.12 …», «05.12 18:00 …».
+    """
+    now = now or datetime.now(tz)
+    original = s = s.strip()
+
+    m = re.match(rf"^(?:через\s+)?(\d+)\s*{UNIT_RE}(?=\s|$)\s*(.*)$", s, re.I | re.S)
+    if m:
+        n, unit = int(m[1]), m[2].lower()
+        delta = timedelta(hours=n) if unit.startswith("ч") else timedelta(minutes=n)
+        return now + delta, m[3].strip()
+
+    base, explicit = now.date(), False
+    m = re.match(r"^(сегодня|завтра|послезавтра)(?:\s+(.*))?$", s, re.I | re.S)
+    if m:
+        base += timedelta(days={"сегодня": 0, "завтра": 1, "послезавтра": 2}[m[1].lower()])
+        s, explicit = (m[2] or "").strip(), True
+    else:
+        m = re.match(r"^(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?(?:\s+(.*))?$", s, re.S)
+        if m:
+            try:
+                y = int(m[3]) if m[3] else now.year
+                y = y + 2000 if y < 100 else y
+                base = date(y, int(m[2]), int(m[1]))
+                if not m[3] and base < now.date():
+                    base = base.replace(year=y + 1)
+                s, explicit = (m[4] or "").strip(), True
+            except ValueError:
+                return None, original
+
+    m = re.match(r"^(\d{1,2}):(\d{2})(?:\s+(.*))?$", s, re.S)
+    if m and int(m[1]) < 24 and int(m[2]) < 60:
+        dt = datetime.combine(base, dtime(int(m[1]), int(m[2])), tzinfo=tz)
+        if not explicit and dt <= now:
+            dt += timedelta(days=1)
+        return dt, (m[3] or "").strip()
+
+    if explicit:
+        return datetime.combine(base, dtime(10, 0), tzinfo=tz), s
+    return None, original
+
+
+# ------------------------------------------------------------------ тексты
+NAGS = [
+    "⏰ Пора: «{t}»",
+    "🔔 Напоминаю ещё раз: «{t}». Начни хотя бы с 5 минут.",
+    "😐 «{t}» до сих пор не начата. Отговорки не принимаются.",
+    "😤 «{t}» висит уже {m} мин. Встань и сделай.",
+    "🚨 Закрой соцсети, YouTube и всё лишнее. Делай «{t}». Я не отстану.",
+    "🧱 Я буду писать каждые {n} мин, пока ты не нажмёшь «Сделано» или «Начал».",
+]
+PRAISE = ["🔥 Отлично!", "💪 Так держать!", "✅ Минус одна.", "🚀 Красавчик!", "👏 Вот это темп!"]
+IDLE = [
+    "👀 За {h} ч ни одной закрытой задачи. Что делаешь прямо сейчас?",
+    "⏳ Время идёт, а список не уменьшается. Возьми одну задачу.",
+    "🪫 Ты пропал. Выбери задачу и нажми «Начал»: всего {f} минут.",
+]
+
+HELP = f"""Я твой надсмотрщик за задачами 😈
+
+<b>Добавить задачу</b>: просто напиши её или /add
+• <code>купить молоко</code> (без напоминания)
+• <code>15:30 позвонить клиенту</code>
+• <code>через 40м отправить отчёт</code>
+• <code>завтра 10:00 созвон</code>
+• <code>05.12 18:00 дедлайн проекта</code>
+
+Когда наступит время, я напомню и буду повторять, пока не нажмёшь ✅ или ▶️.
+
+<b>Команды</b>
+/list: открытые задачи
+/done 12: отметить сделанной
+/del 12: удалить
+/focus [мин]: фокус-сессия (по умолчанию {FOCUS_MIN})
+/stats: статистика и серия дней
+/settings: настройки
+
+Утром спрошу план, вечером подведу итоги, а днём проверю, что ты не залип."""
+
+
+def task_kb(tid):
+    return M([
+        [B("✅ Сделано", callback_data=f"done:{tid}"),
+         B(f"▶️ Начал ({FOCUS_MIN} мин)", callback_data=f"start:{tid}")],
+        [B("+15 мин", callback_data=f"snooze:{tid}:15"),
+         B("+1 час", callback_data=f"snooze:{tid}:60"),
+         B("🗑", callback_data=f"del:{tid}")],
+    ])
+
+
+def fmt_task(t, tz):
+    s = f"<b>#{t['id']}</b> "
+    if t["due"]:
+        dt = datetime.fromtimestamp(t["due"], tz)
+        now = datetime.now(tz)
+        when = dt.strftime("%H:%M") if dt.date() == now.date() else dt.strftime("%d.%m %H:%M")
+        s += ("⚠️ " if dt < now else "🕒 ") + when + " · "
+    return s + esc(t["text"])
+
+
+def esc(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# --------------------------------------------------------- планировщик задач
+# chat_id -> {"until": ts, "total": сек, "task": tid, "kind": "focus" | "break"}
+focus_state: dict[int, dict] = {}
+last_idle_ping: dict[int, float] = {}
+
+
+def in_focus(chat_id):
+    return focus_state.get(chat_id, {}).get("until", 0) > time.time()
+
+
+def cancel(jq, name):
+    for j in jq.get_jobs_by_name(name):
+        j.schedule_removal()
+
+
+def schedule_task(jq, tid, ts):
+    cancel(jq, f"t{tid}")
+    jq.run_once(remind, when=max(1.0, ts - time.time()), name=f"t{tid}", data=tid)
+
+
+async def remind(ctx: ContextTypes.DEFAULT_TYPE):
+    tid = ctx.job.data
+    t = get_task(tid)
+    if not t or t["status"] != "open":
+        return
+    u = get_user(t["chat_id"])
+    n = t["nags"]
+    msg = NAGS[min(n, len(NAGS) - 1)].format(t=esc(t["text"]), m=n * u["nag"], n=u["nag"])
+    await ctx.bot.send_message(t["chat_id"], msg, reply_markup=task_kb(tid), parse_mode="HTML")
+    q("UPDATE tasks SET nags=nags+1 WHERE id=?", tid)
+    schedule_task(ctx.job_queue, tid, time.time() + u["nag"] * 60)
+
+
+def start_focus(jq, chat_id, tid, minutes):
+    cancel(jq, f"t{tid}")
+    cancel(jq, f"focus{chat_id}")
+    focus_state[chat_id] = {"until": time.time() + minutes * 60, "total": minutes * 60,
+                            "task": tid, "kind": "focus"}
+    jq.run_once(focus_end, when=minutes * 60, name=f"focus{chat_id}",
+                chat_id=chat_id, data=(tid, minutes))
+
+
+async def focus_end(ctx: ContextTypes.DEFAULT_TYPE):
+    chat_id, (tid, minutes) = ctx.job.chat_id, ctx.job.data
+    focus_state.pop(chat_id, None)
+    t = get_task(tid) if tid else None
+    name = f"«{esc(t['text'])}»" if t else "фокус-сессия"
+    rows = [[B("☕ Перерыв 5 мин", callback_data=f"break:{tid}"),
+             B(f"🔁 Ещё {minutes}", callback_data=f"focus:{tid}:{minutes}")]]
+    if t and t["status"] == "open":
+        rows.insert(0, [B("✅ Задача сделана", callback_data=f"done:{tid}")])
+    await ctx.bot.send_message(
+        chat_id, f"⏱ {minutes} минут прошло: {name}.\nЧто дальше?",
+        reply_markup=M(rows), parse_mode="HTML")
+    # если ничего не нажал, через 10 минут напомним о задаче
+    if t and t["status"] == "open":
+        schedule_task(ctx.job_queue, tid, time.time() + 10 * 60)
+
+
+async def break_end(ctx: ContextTypes.DEFAULT_TYPE):
+    tid = ctx.job.data
+    focus_state.pop(ctx.job.chat_id, None)
+    await ctx.bot.send_message(
+        ctx.job.chat_id, "☕ Перерыв окончен. Возвращаемся!",
+        reply_markup=M([[B(f"▶️ Ещё {FOCUS_MIN} мин", callback_data=f"focus:{tid}:{FOCUS_MIN}")]]))
+    if tid and (t := get_task(tid)) and t["status"] == "open":
+        schedule_task(ctx.job_queue, tid, time.time() + 5 * 60)
+
+
+# ----------------------------------------------- утро / вечер / проверка днём
+def setup_daily(jq, chat_id):
+    u = get_user(chat_id)
+    tz = ZoneInfo(u["tz"])
+    for kind, cb in (("morning", morning), ("evening", evening)):
+        cancel(jq, f"{kind}{chat_id}")
+        h, m = map(int, u[kind].split(":"))
+        jq.run_daily(cb, time=dtime(h, m, tzinfo=tz), name=f"{kind}{chat_id}", chat_id=chat_id)
+
+
+async def morning(ctx: ContextTypes.DEFAULT_TYPE):
+    chat_id = ctx.job.chat_id
+    tasks = open_tasks(chat_id)
+    tz = tz_of(chat_id)
+    text = "☀️ <b>Доброе утро!</b>\n\n"
+    if tasks:
+        text += f"Висит задач: {len(tasks)}\n" + "\n".join(fmt_task(t, tz) for t in tasks[:10])
+        text += "\n\nКакие <b>3 главные</b> сегодня? Допиши новые, а лишнее удали."
+    else:
+        text += "Список пуст. Напиши, что сделаешь сегодня: каждую задачу отдельным сообщением, лучше со временем."
+    await ctx.bot.send_message(chat_id, text, parse_mode="HTML")
+
+
+async def evening(ctx: ContextTypes.DEFAULT_TYPE):
+    chat_id = ctx.job.chat_id
+    done = q("SELECT COUNT(*) FROM tasks WHERE chat_id=? AND status='done' AND done_at>=?",
+             chat_id, day_start_ts(chat_id)).fetchone()[0]
+    left = open_tasks(chat_id)
+    if done == 0:
+        head = "🌙 Итоги дня: <b>0 задач</b>. Сегодня ты проиграл прокрастинации. Завтра реванш?"
+    elif done < 3:
+        head = f"🌙 Итоги дня: сделано <b>{done}</b>. Неплохо, но можно больше."
+    else:
+        head = f"🌙 Итоги дня: сделано <b>{done}</b> 🔥 Отличный день!"
+    tz = tz_of(chat_id)
+    tail = ("\n\nОсталось:\n" + "\n".join(fmt_task(t, tz) for t in left[:10])) if left else ""
+    await ctx.bot.send_message(chat_id, head + tail + "\n\nЗапиши задачи на завтра прямо сейчас.",
+                               parse_mode="HTML")
+
+
+async def idle_check(ctx: ContextTypes.DEFAULT_TYPE):
+    now = time.time()
+    for u in q("SELECT * FROM users").fetchall():
+        cid = u["chat_id"]
+        local = datetime.now(ZoneInfo(u["tz"]))
+        if local.weekday() >= 5 or not (u["work_from"] <= local.hour < u["work_to"]):
+            continue
+        if in_focus(cid) or now - last_idle_ping.get(cid, 0) < 90 * 60:
+            continue
+        if not open_tasks(cid):
+            continue
+        last_done = q("SELECT MAX(done_at) FROM tasks WHERE chat_id=?", cid).fetchone()[0] or 0
+        work_start = datetime.combine(local.date(), dtime(u["work_from"]), tzinfo=local.tzinfo).timestamp()
+        if now - max(last_done, work_start) < IDLE_HOURS * 3600:
+            continue
+        last_idle_ping[cid] = now
+        first = open_tasks(cid)[0]
+        await ctx.bot.send_message(
+            cid, random.choice(IDLE).format(h=IDLE_HOURS, f=FOCUS_MIN)
+            + f"\n\nПредлагаю: <b>{esc(first['text'])}</b>",
+            reply_markup=task_kb(first["id"]), parse_mode="HTML")
+
+
+# ------------------------------------------------------------------ команды
+async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    get_user(update.effective_chat.id)
+    setup_daily(ctx.job_queue, update.effective_chat.id)
+    kb = M([[B("📱 Открыть приложение", web_app=WebAppInfo(WEBAPP_URL))]]) if WEBAPP_URL else None
+    await update.message.reply_text(HELP, parse_mode="HTML", reply_markup=kb)
+
+
+def create_task(jq, chat_id, raw):
+    """Создаёт задачу из строки вида «15:30 текст». Возвращает (tid, when, text) или None."""
+    when, text = parse_when(raw[:500], tz_of(chat_id))
+    if not text:
+        return None
+    due = int(when.timestamp()) if when else None
+    tid = q("INSERT INTO tasks(chat_id,text,due,created) VALUES(?,?,?,?)",
+            chat_id, text, due, int(time.time())).lastrowid
+    if due:
+        schedule_task(jq, tid, due)
+    return tid, when, text
+
+
+async def add_task(update: Update, ctx: ContextTypes.DEFAULT_TYPE, raw: str):
+    res = create_task(ctx.job_queue, update.effective_chat.id, raw)
+    if not res:
+        await update.message.reply_text("Нужен текст задачи. Пример: <code>15:30 позвонить маме</code>",
+                                        parse_mode="HTML")
+        return
+    tid, when, text = res
+    if when:
+        reply = f"📌 #{tid} «{esc(text)}», напомню {when.strftime('%d.%m в %H:%M')}"
+    else:
+        reply = f"📌 #{tid} «{esc(text)}» добавлена (без времени)."
+    await update.message.reply_text(reply, parse_mode="HTML", reply_markup=M([[
+        B(f"▶️ Начать сейчас", callback_data=f"start:{tid}"),
+        B("🗑", callback_data=f"del:{tid}")]]))
+
+
+async def cmd_add(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await add_task(update, ctx, " ".join(ctx.args))
+
+
+async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await add_task(update, ctx, update.message.text)
+
+
+async def cmd_list(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    tasks = open_tasks(chat_id)
+    if not tasks:
+        await update.message.reply_text("Список пуст 🎉 Добавь задачу, просто написав её.")
+        return
+    tz = tz_of(chat_id)
+    await update.message.reply_text(
+        "📋 <b>Открытые задачи</b>\n" + "\n".join(fmt_task(t, tz) for t in tasks)
+        + "\n\n/done N закрыть · /del N удалить", parse_mode="HTML")
+
+
+def own_task(update, ctx):
+    try:
+        tid = int(ctx.args[0].lstrip("#"))
+    except (IndexError, ValueError):
+        return None
+    t = get_task(tid)
+    return t if t and t["chat_id"] == update.effective_chat.id and t["status"] == "open" else None
+
+
+async def mark_done(jq, chat_id, tid):
+    q("UPDATE tasks SET status='done', done_at=? WHERE id=?", int(time.time()), tid)
+    cancel(jq, f"t{tid}")
+    if focus_state.get(chat_id, {}).get("task") == tid:
+        cancel(jq, f"focus{chat_id}")
+        focus_state.pop(chat_id, None)
+    left = len(open_tasks(chat_id))
+    return f"{random.choice(PRAISE)} Осталось задач: {left}." if left else f"{random.choice(PRAISE)} Список пуст!"
+
+
+async def cmd_done(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    t = own_task(update, ctx)
+    if not t:
+        await update.message.reply_text("Укажи номер открытой задачи: /done 12")
+        return
+    await update.message.reply_text(await mark_done(ctx.job_queue, t["chat_id"], t["id"]))
+
+
+async def cmd_del(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    t = own_task(update, ctx)
+    if not t:
+        await update.message.reply_text("Укажи номер открытой задачи: /del 12")
+        return
+    q("UPDATE tasks SET status='deleted' WHERE id=?", t["id"])
+    cancel(ctx.job_queue, f"t{t['id']}")
+    await update.message.reply_text(f"🗑 #{t['id']} удалена.")
+
+
+async def cmd_focus(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    minutes = int(ctx.args[0]) if ctx.args and ctx.args[0].isdigit() else FOCUS_MIN
+    start_focus(ctx.job_queue, update.effective_chat.id, 0, minutes)
+    await update.message.reply_text(f"🎯 Фокус {minutes} минут. Телефон отложи, я напишу, когда время выйдет.")
+
+
+def calc_streak(cid, rows=None):
+    tz = tz_of(cid)
+    if rows is None:
+        rows = q("SELECT done_at FROM tasks WHERE chat_id=? AND status='done'", cid).fetchall()
+    days = {datetime.fromtimestamp(r[0], tz).date() for r in rows}
+    today = datetime.now(tz).date()
+    streak, d = 0, today if today in days else today - timedelta(days=1)
+    while d in days:
+        streak, d = streak + 1, d - timedelta(days=1)
+    return streak
+
+
+async def cmd_stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    cid = update.effective_chat.id
+    rows = q("SELECT done_at FROM tasks WHERE chat_id=? AND status='done'", cid).fetchall()
+    streak = calc_streak(cid, rows)
+    count = lambda since: sum(1 for r in rows if r[0] >= since)  # noqa: E731
+    await update.message.reply_text(
+        f"📊 <b>Статистика</b>\n"
+        f"Сегодня: {count(day_start_ts(cid))}\n"
+        f"За 7 дней: {count(day_start_ts(cid, 6))}\n"
+        f"Всего: {len(rows)}\n"
+        f"Открыто: {len(open_tasks(cid))}\n"
+        f"🔥 Серия дней подряд: {streak}", parse_mode="HTML")
+
+
+async def cmd_settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    u = get_user(update.effective_chat.id)
+    await update.message.reply_text(
+        f"⚙️ <b>Настройки</b>\n"
+        f"Часовой пояс: {u['tz']} (/tz Europe/Moscow)\n"
+        f"Утренний план: {u['morning']} (/morning 09:00)\n"
+        f"Вечерние итоги: {u['evening']} (/evening 21:00)\n"
+        f"Повтор напоминаний: каждые {u['nag']} мин (/nag 10)\n"
+        f"Рабочие часы для проверок: {u['work_from']}–{u['work_to']} (/work 10-19)",
+        parse_mode="HTML")
+
+
+async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    cid = update.effective_chat.id
+    get_user(cid)
+    cmd = update.message.text.split()[0].lstrip("/").split("@")[0]
+    arg = ctx.args[0] if ctx.args else ""
+    try:
+        if cmd == "tz":
+            ZoneInfo(arg)
+            q("UPDATE users SET tz=? WHERE chat_id=?", arg, cid)
+        elif cmd in ("morning", "evening"):
+            h, m = map(int, arg.split(":"))
+            assert 0 <= h < 24 and 0 <= m < 60
+            q(f"UPDATE users SET {cmd}=? WHERE chat_id=?", f"{h:02d}:{m:02d}", cid)
+        elif cmd == "nag":
+            assert 1 <= int(arg) <= 240
+            q("UPDATE users SET nag=? WHERE chat_id=?", int(arg), cid)
+        elif cmd == "work":
+            a, b = map(int, arg.split("-"))
+            assert 0 <= a < b <= 24
+            q("UPDATE users SET work_from=?, work_to=? WHERE chat_id=?", a, b, cid)
+    except Exception:
+        await update.message.reply_text("Не понял значение. Смотри примеры в /settings")
+        return
+    setup_daily(ctx.job_queue, cid)
+    await cmd_settings(update, ctx)
+
+
+# ------------------------------------------------------------------ кнопки
+async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    cq = update.callback_query
+    chat_id = cq.message.chat.id
+    parts = cq.data.split(":")
+    action, tid = parts[0], int(parts[1])
+    t = get_task(tid) if tid else None
+    if tid and (not t or t["chat_id"] != chat_id):
+        await cq.answer("Задача не найдена")
+        return
+    if t and t["status"] != "open" and action in ("done", "start", "snooze", "del"):
+        await cq.answer("Уже закрыта 👍")
+        await cq.edit_message_reply_markup(None)
+        return
+
+    if action == "done":
+        msg = await mark_done(ctx.job_queue, chat_id, tid)
+        await cq.answer("Сделано!")
+        await cq.edit_message_text(f"✅ <s>{esc(t['text'])}</s>\n{msg}", parse_mode="HTML")
+    elif action == "start":
+        start_focus(ctx.job_queue, chat_id, tid, FOCUS_MIN)
+        q("UPDATE tasks SET nags=0 WHERE id=?", tid)
+        await cq.answer("Поехали!")
+        await cq.edit_message_text(f"🎯 Работаешь над «{esc(t['text'])}» {FOCUS_MIN} минут. "
+                                   "Не отвлекайся, я напишу.", parse_mode="HTML")
+    elif action == "focus":
+        minutes = int(parts[2])
+        start_focus(ctx.job_queue, chat_id, tid, minutes)
+        await cq.answer("Поехали!")
+        await cq.edit_message_text(f"🎯 Ещё {minutes} минут фокуса.")
+    elif action == "break":
+        cancel(ctx.job_queue, f"t{tid}")
+        ctx.job_queue.run_once(break_end, when=5 * 60, chat_id=chat_id, data=tid, name=f"focus{chat_id}")
+        focus_state[chat_id] = {"until": time.time() + 5 * 60, "total": 5 * 60,
+                                "task": tid, "kind": "break"}
+        await cq.answer()
+        await cq.edit_message_text("☕ Перерыв 5 минут. Потом позову обратно.")
+    elif action == "snooze":
+        minutes = int(parts[2])
+        schedule_task(ctx.job_queue, tid, time.time() + minutes * 60)
+        await cq.answer(f"Отложено на {minutes} мин")
+        await cq.edit_message_text(f"⏸ «{esc(t['text'])}»: напомню через {minutes} мин. "
+                                   "Не злоупотребляй 😉", parse_mode="HTML")
+    elif action == "del":
+        q("UPDATE tasks SET status='deleted' WHERE id=?", tid)
+        cancel(ctx.job_queue, f"t{tid}")
+        await cq.answer("Удалено")
+        await cq.edit_message_text(f"🗑 <s>{esc(t['text'])}</s>", parse_mode="HTML")
+
+
+# --------------------------------------------------- API для мини-приложения
+ptb_app: Application | None = None
+
+
+def verify_init_data(init_data: str):
+    """Проверка подписи Telegram WebApp initData. Возвращает user_id или None."""
+    try:
+        pairs = dict(urllib.parse.parse_qsl(init_data, strict_parsing=True))
+        received = pairs.pop("hash")
+        check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, received):
+            return None
+        if time.time() - int(pairs.get("auth_date", 0)) > 7 * 86400:
+            return None
+        return int(json.loads(pairs["user"])["id"])
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def app_state(uid):
+    tasks = open_tasks(uid)
+    done = q("SELECT id, text, done_at FROM tasks WHERE chat_id=? AND status='done' AND done_at>=? "
+             "ORDER BY done_at DESC", uid, day_start_ts(uid)).fetchall()
+    focus = None
+    if in_focus(uid):
+        f = focus_state[uid]
+        t = get_task(f["task"]) if f["task"] else None
+        focus = {"until": f["until"], "total": f["total"], "kind": f["kind"],
+                 "task": {"id": t["id"], "text": t["text"]} if t else None}
+    return {
+        "open": [{"id": t["id"], "text": t["text"], "due": t["due"]} for t in tasks],
+        "done": [{"id": t["id"], "text": t["text"], "done_at": t["done_at"]} for t in done],
+        "streak": calc_streak(uid),
+        "focus": focus,
+        "now": time.time(),
+    }
+
+
+def api(handler):
+    async def wrapper(request: web.Request):
+        uid = verify_init_data(request.headers.get("X-Init-Data", ""))
+        if not uid:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        get_user(uid)
+        body = await request.json() if request.can_read_body else {}
+        err = await handler(request, uid, body)
+        if err:
+            return web.json_response({"error": err}, status=400)
+        return web.json_response(app_state(uid))
+    return wrapper
+
+
+@api
+async def api_state(request, uid, body):
+    return None
+
+
+@api
+async def api_add(request, uid, body):
+    if not create_task(ptb_app.job_queue, uid, str(body.get("text", ""))):
+        return "Пустая задача"
+
+
+@api
+async def api_task_action(request, uid, body):
+    jq = ptb_app.job_queue
+    tid, action = int(request.match_info["id"]), request.match_info["action"]
+    t = get_task(tid)
+    if not t or t["chat_id"] != uid or t["status"] != "open":
+        return "Задача не найдена"
+    if action == "done":
+        await mark_done(jq, uid, tid)
+    elif action == "delete":
+        q("UPDATE tasks SET status='deleted' WHERE id=?", tid)
+        cancel(jq, f"t{tid}")
+    elif action == "focus":
+        minutes = max(1, min(180, int(body.get("minutes", FOCUS_MIN))))
+        q("UPDATE tasks SET nags=0 WHERE id=?", tid)
+        start_focus(jq, uid, tid, minutes)
+    else:
+        return "Неизвестное действие"
+
+
+@api
+async def api_focus(request, uid, body):
+    jq = ptb_app.job_queue
+    if request.match_info["action"] == "start":
+        start_focus(jq, uid, 0, max(1, min(180, int(body.get("minutes", FOCUS_MIN)))))
+    else:  # stop
+        f = focus_state.pop(uid, None)
+        cancel(jq, f"focus{uid}")
+        if f and f["task"] and (t := get_task(f["task"])) and t["status"] == "open":
+            schedule_task(jq, f["task"], time.time() + get_user(uid)["nag"] * 60)
+
+
+async def index(request):
+    return web.FileResponse(WEBAPP_HTML, headers={"Cache-Control": "no-cache"})
+
+
+async def start_web():
+    web_app = web.Application()
+    web_app.add_routes([
+        web.get("/", index),
+        web.get("/api/state", api_state),
+        web.post("/api/tasks", api_add),
+        web.post("/api/tasks/{id:\\d+}/{action}", api_task_action),
+        web.post("/api/focus/{action:start|stop}", api_focus),
+    ])
+    runner = web.AppRunner(web_app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", WEB_PORT).start()
+    log.info("Мини-приложение слушает порт %s", WEB_PORT)
+
+
+# ------------------------------------------------------------------ запуск
+async def post_init(app: Application):
+    global ptb_app
+    ptb_app = app
+    jq = app.job_queue
+    await start_web()
+    if WEBAPP_URL:
+        await app.bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="Задачи", web_app=WebAppInfo(WEBAPP_URL)))
+    for u in q("SELECT chat_id FROM users").fetchall():
+        setup_daily(jq, u["chat_id"])
+    # восстановить напоминания после перезапуска (просроченные — с разносом в 5 с)
+    overdue = 0
+    for t in q("SELECT id, due FROM tasks WHERE status='open' AND due IS NOT NULL").fetchall():
+        if t["due"] <= time.time():
+            overdue += 1
+            schedule_task(jq, t["id"], time.time() + 5 * overdue)
+        else:
+            schedule_task(jq, t["id"], t["due"])
+    jq.run_repeating(idle_check, interval=30 * 60, first=60, name="idle")
+    await app.bot.set_my_commands([
+        ("list", "открытые задачи"), ("add", "добавить задачу"), ("done", "закрыть задачу"),
+        ("del", "удалить задачу"), ("focus", "фокус-сессия"), ("stats", "статистика"),
+        ("settings", "настройки"), ("start", "помощь"),
+    ])
+    log.info("Бот запущен")
+
+
+def main():
+    if not TOKEN:
+        raise SystemExit("Задай переменную окружения BOT_TOKEN (токен от @BotFather)")
+    app = Application.builder().token(TOKEN).post_init(post_init).build()
+    app.add_handler(CommandHandler(["start", "help"], cmd_start))
+    app.add_handler(CommandHandler("add", cmd_add))
+    app.add_handler(CommandHandler("list", cmd_list))
+    app.add_handler(CommandHandler("done", cmd_done))
+    app.add_handler(CommandHandler("del", cmd_del))
+    app.add_handler(CommandHandler("focus", cmd_focus))
+    app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("settings", cmd_settings))
+    app.add_handler(CommandHandler(["tz", "morning", "evening", "nag", "work"], cmd_set))
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.run_polling()
+
+
+if __name__ == "__main__":
+    main()
