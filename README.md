@@ -7,12 +7,16 @@
    ```bash
    pip install "python-telegram-bot[job-queue]>=21" aiohttp
    ```
-3. Запусти:
+3. Создай рядом с `bot.py` файл `.env` (образец — `.env.example`) и впиши токен:
+   ```
+   BOT_TOKEN=123456:ABC...
+   ```
+   Файл `.env` не попадает в git, так что токен не утечёт в репозиторий.
+4. Запусти:
    ```bash
-   export BOT_TOKEN="123456:ABC..."     # Windows: set BOT_TOKEN=123456:ABC...
    python bot.py
    ```
-4. Напиши боту `/start`.
+5. Напиши боту `/start`.
 
 Задачи хранятся в `tasks.db` рядом со скриптом. После перезапуска напоминания восстанавливаются.
 
