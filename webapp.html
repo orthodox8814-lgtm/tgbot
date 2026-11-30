@@ -13,24 +13,9 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text); }
   body {
-    position: relative; isolation: isolate;
     font: 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
     padding: 14px 18px calc(220px + env(safe-area-inset-bottom));
     max-width: 560px; margin: 0 auto; min-height: 100vh;
-  }
-  body::before {
-    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background-color: #000000;
-    background-image:
-      repeating-radial-gradient(ellipse 75% 58% at 12% 18%,
-        transparent 0 25px, #77777738 26px 27px, transparent 28px 43px),
-      repeating-radial-gradient(ellipse 68% 82% at 88% 72%,
-        transparent 0 31px, #85858530 32px 33px, transparent 34px 52px),
-      repeating-radial-gradient(ellipse 95% 70% at 48% 110%,
-        transparent 0 38px, #66666628 39px 40px, transparent 41px 61px);
-    background-size: 760px 620px, 820px 720px, 900px 760px;
-    background-position: left top, right center, center bottom;
-    background-repeat: repeat;
   }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
