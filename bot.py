@@ -47,7 +47,13 @@ def load_dotenv(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".
 
 load_dotenv()
 TOKEN = os.environ.get("BOT_TOKEN", "")
-DB_PATH = os.environ.get("DB_PATH", "tasks.db")
+# Railway stores durable files only inside an attached Volume.
+# Prefer an explicit DB_PATH; otherwise use the mounted Volume automatically.
+RAILWAY_VOLUME_PATH = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
+DB_PATH = os.environ.get("DB_PATH") or (
+    os.path.join(RAILWAY_VOLUME_PATH, "tasks.db") if RAILWAY_VOLUME_PATH else "tasks.db"
+)
+os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
 FOCUS_MIN = 25
 IDLE_HOURS = 2  # сколько часов без закрытых задач в рабочее время = повод пнуть
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "").rstrip("/")  # публичный https-адрес мини-приложения
