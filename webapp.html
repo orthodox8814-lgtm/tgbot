@@ -272,10 +272,6 @@ function showLoveHeart() {
   loveHeartTimer = setTimeout(() => heart.classList.remove('on'), 1300);
 }
 
-$('inp').addEventListener('input', () => {
-  if ($('inp').value.toLowerCase().includes('kkk')) showLoveHeart();
-});
-
 // ------------------------------------------------------------------ API
 async function api(path, body) {
   if (DEMO) return demoApi(path, body || {});
@@ -507,9 +503,8 @@ $('addForm').onsubmit = async (e) => {
   e.preventDefault();
   const enteredTitle = $('inp').value.trim();
   const isLoveEasterEgg = enteredTitle.toLowerCase().includes('kkk');
-  const title = isLoveEasterEgg ? 'любить соню бесконечно' : enteredTitle;
-  const description = $('description').value.trim();
-  if (isLoveEasterEgg) showLoveHeart();
+  const title = isLoveEasterEgg ? '❤️ Любить Соню ❤️' : enteredTitle;
+  const description = isLoveEasterEgg ? 'Бесконечно' : $('description').value.trim();
   const date = $('dueDate').value, time = $('dueTime').value;
   if (!title) return;
   if (Boolean(date) !== Boolean(time)) {
@@ -522,9 +517,11 @@ $('addForm').onsubmit = async (e) => {
   $('description').value = '';
   $('dueDate').value = '';
   $('dueTime').value = '';
-  if (!(await call('/api/tasks', { title, description, due }))) {
-    $('inp').value = title;
-    $('description').value = description;
+  if (await call('/api/tasks', { title, description, due })) {
+    if (isLoveEasterEgg) showLoveHeart();
+  } else {
+    $('inp').value = enteredTitle;
+    $('description').value = isLoveEasterEgg ? '' : description;
     $('dueDate').value = date;
     $('dueTime').value = time;
   }
