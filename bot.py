@@ -523,6 +523,11 @@ async def add_task(update: Update, ctx: ContextTypes.DEFAULT_TYPE, raw: str):
     await update.message.reply_text(reply, parse_mode="HTML", reply_markup=M([[
         B(f"▶️ Начать сейчас", callback_data=f"start:{tid}"),
         B("🗑", callback_data=f"del:{tid}")]]))
+    # Удаляем исходное сообщение с текстом задачи после успешного создания.
+    try:
+        await update.message.delete()
+    except TelegramError as exc:
+        log.info("Не удалось удалить исходное сообщение с задачей: %s", exc)
 
 
 async def cmd_add(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
