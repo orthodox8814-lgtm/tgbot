@@ -22,11 +22,15 @@
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background-color: #000000;
     background-image:
-      radial-gradient(circle at 18% 22%, #77777770 0 1px, transparent 1.8px),
-      radial-gradient(circle at 82% 68%, #77777760 0 1px, transparent 1.8px),
-      repeating-linear-gradient(135deg, transparent 0 27px, #77777735 28px 29px, transparent 30px 56px),
-      repeating-linear-gradient(45deg, transparent 0 39px, #66666630 40px 41px, transparent 42px 80px);
-    background-size: 46px 46px, 58px 58px, 84px 84px, 112px 112px;
+      repeating-radial-gradient(ellipse 75% 58% at 12% 18%,
+        transparent 0 25px, #77777738 26px 27px, transparent 28px 43px),
+      repeating-radial-gradient(ellipse 68% 82% at 88% 72%,
+        transparent 0 31px, #85858530 32px 33px, transparent 34px 52px),
+      repeating-radial-gradient(ellipse 95% 70% at 48% 110%,
+        transparent 0 38px, #66666628 39px 40px, transparent 41px 61px);
+    background-size: 760px 620px, 820px 720px, 900px 760px;
+    background-position: left top, right center, center bottom;
+    background-repeat: repeat;
   }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
