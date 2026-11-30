@@ -99,9 +99,11 @@
   }
   .composer textarea { resize: vertical; min-height: 54px; max-height: 110px; }
   .composer input::placeholder, .composer textarea::placeholder { color: var(--hint); }
-  .composer .schedule { display: flex; align-items: center; gap: 6px; }
+  .composer .schedule { display: flex; align-items: flex-end; gap: 8px; }
+  .composer .schedule-field { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+  .composer .schedule-field label { padding-left: 3px; color: var(--hint); font-size: 11px; line-height: 1.2; }
   .composer .schedule input {
-    min-width: 0; flex: 1; height: 38px; padding: 7px 9px; font-size: 13px; border-radius: 11px;
+    width: 100%; min-width: 0; height: 38px; padding: 7px 9px; font-size: 13px; border-radius: 11px;
   }
   .composer button {
     flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--onaccent);
@@ -173,8 +175,14 @@
       <input id="inp" placeholder="Название задачи" enterkeyhint="done" maxlength="500" required>
       <textarea id="description" placeholder="Описание (необязательно)" maxlength="2000" rows="2"></textarea>
       <div class="schedule">
-        <input id="dueDate" type="date" aria-label="Дата">
-        <input id="dueTime" type="time" aria-label="Время">
+        <div class="schedule-field">
+          <label for="dueDate">Дата</label>
+          <input id="dueDate" type="date" aria-label="Дата">
+        </div>
+        <div class="schedule-field">
+          <label for="dueTime">Время</label>
+          <input id="dueTime" type="time" aria-label="Время">
+        </div>
         <button type="submit" aria-label="Добавить">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
