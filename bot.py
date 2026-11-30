@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS tasks(
     nags    INTEGER DEFAULT 0
 );
 """)
+# Миграция существующих Railway/SQLite баз без потери задач.
+_task_columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+if "description" not in _task_columns:
+    db.execute("ALTER TABLE tasks ADD COLUMN description TEXT NOT NULL DEFAULT ''")
 db.commit()
 
 
@@ -217,7 +221,10 @@ def fmt_task(t, tz):
         now = datetime.now(tz)
         when = dt.strftime("%H:%M") if dt.date() == now.date() else dt.strftime("%d.%m %H:%M")
         s += ("⚠️ " if dt < now else "🕒 ") + when + " · "
-    return s + esc(t["text"])
+    result = s + esc(t["text"])
+    if t["description"]:
+        result += "\n   <i>" + esc(t["description"]) + "</i>"
+    return result
 
 
 def esc(s):
@@ -252,6 +259,8 @@ async def remind(ctx: ContextTypes.DEFAULT_TYPE):
     u = get_user(t["chat_id"])
     n = t["nags"]
     msg = NAGS[min(n, len(NAGS) - 1)].format(t=esc(t["text"]), m=n * u["nag"], n=u["nag"])
+    if t["description"]:
+        msg += "\n\n📝 " + esc(t["description"])
     await ctx.bot.send_message(t["chat_id"], msg, reply_markup=task_kb(tid), parse_mode="HTML")
     q("UPDATE tasks SET nags=nags+1 WHERE id=?", tid)
     schedule_task(ctx.job_queue, tid, time.time() + u["nag"] * 60)
@@ -297,10 +306,50 @@ async def break_end(ctx: ContextTypes.DEFAULT_TYPE):
 def setup_daily(jq, chat_id):
     u = get_user(chat_id)
     tz = ZoneInfo(u["tz"])
-    for kind, cb in (("morning", morning), ("evening", evening)):
+    schedules = (
+        ("morning", morning, u["morning"]),
+        ("midday", midday_checkin, "14:00"),
+        ("afternoon", afternoon_checkin, "18:00"),
+        ("evening", evening, u["evening"]),
+    )
+    for kind, cb, clock in schedules:
         cancel(jq, f"{kind}{chat_id}")
-        h, m = map(int, u[kind].split(":"))
+        h, m = map(int, clock.split(":"))
         jq.run_daily(cb, time=dtime(h, m, tzinfo=tz), name=f"{kind}{chat_id}", chat_id=chat_id)
+
+
+async def midday_checkin(ctx: ContextTypes.DEFAULT_TYPE):
+    chat_id = ctx.job.chat_id
+    tasks = open_tasks(chat_id)
+    if not tasks:
+        await ctx.bot.send_message(chat_id, "☀️ Дневная проверка: открытых задач нет. Отличная работа!")
+        return
+    tz = tz_of(chat_id)
+    lines = "\n".join(fmt_task(t, tz) for t in tasks[:7])
+    await ctx.bot.send_message(
+        chat_id,
+        "🕑 <b>Проверка середины дня</b>\n\n"
+        f"Открытых задач: {len(tasks)}\n{lines}\n\n"
+        "Что уже продвинулось? Выбери одну задачу и удели ей 25 минут.",
+        parse_mode="HTML",
+    )
+
+
+async def afternoon_checkin(ctx: ContextTypes.DEFAULT_TYPE):
+    chat_id = ctx.job.chat_id
+    tasks = open_tasks(chat_id)
+    if not tasks:
+        await ctx.bot.send_message(chat_id, "🌆 Проверка на 18:00: всё закрыто. Так держать!")
+        return
+    tz = tz_of(chat_id)
+    lines = "\n".join(fmt_task(t, tz) for t in tasks[:7])
+    await ctx.bot.send_message(
+        chat_id,
+        "🌆 <b>Вечерний рывок</b>\n\n"
+        f"Ещё осталось задач: {len(tasks)}\n{lines}\n\n"
+        "Выбери самое важное, что реально завершить сегодня.",
+        parse_mode="HTML",
+    )
 
 
 async def morning(ctx: ContextTypes.DEFAULT_TYPE):
@@ -364,14 +413,25 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(HELP, parse_mode="HTML", reply_markup=kb)
 
 
-def create_task(jq, chat_id, raw):
-    """Создаёт задачу из строки вида «15:30 текст». Возвращает (tid, when, text) или None."""
-    when, text = parse_when(raw[:500], tz_of(chat_id))
+def create_task(jq, chat_id, raw, description="", due_local=None):
+    """Создаёт задачу; due_local — локальная дата/время в формате YYYY-MM-DDTHH:MM."""
+    tz = tz_of(chat_id)
+    when, text = parse_when(str(raw)[:500], tz)
+    if due_local:
+        try:
+            parsed = datetime.fromisoformat(str(due_local))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=tz)
+            when = parsed.astimezone(tz)
+        except (TypeError, ValueError):
+            return None
+    text = text.strip()
+    description = str(description or "").strip()[:2000]
     if not text:
         return None
     due = int(when.timestamp()) if when else None
-    tid = q("INSERT INTO tasks(chat_id,text,due,created) VALUES(?,?,?,?)",
-            chat_id, text, due, int(time.time())).lastrowid
+    tid = q("INSERT INTO tasks(chat_id,text,description,due,created) VALUES(?,?,?,?,?)",
+            chat_id, text, description, due, int(time.time())).lastrowid
     if due:
         schedule_task(jq, tid, due)
     return tid, when, text
@@ -594,7 +654,7 @@ def verify_init_data(init_data: str):
 
 def app_state(uid):
     tasks = open_tasks(uid)
-    done = q("SELECT id, text, done_at FROM tasks WHERE chat_id=? AND status='done' AND done_at>=? "
+    done = q("SELECT id, text, description, done_at FROM tasks WHERE chat_id=? AND status='done' AND done_at>=? "
              "ORDER BY done_at DESC", uid, day_start_ts(uid)).fetchall()
     focus = None
     if in_focus(uid):
@@ -603,8 +663,8 @@ def app_state(uid):
         focus = {"until": f["until"], "total": f["total"], "kind": f["kind"],
                  "task": {"id": t["id"], "text": t["text"]} if t else None}
     return {
-        "open": [{"id": t["id"], "text": t["text"], "due": t["due"]} for t in tasks],
-        "done": [{"id": t["id"], "text": t["text"], "done_at": t["done_at"]} for t in done],
+        "open": [{"id": t["id"], "text": t["text"], "description": t["description"], "due": t["due"]} for t in tasks],
+        "done": [{"id": t["id"], "text": t["text"], "description": t["description"], "done_at": t["done_at"]} for t in done],
         "streak": calc_streak(uid),
         "focus": focus,
         "now": time.time(),
@@ -632,8 +692,13 @@ async def api_state(request, uid, body):
 
 @api
 async def api_add(request, uid, body):
-    if not create_task(ptb_app.job_queue, uid, str(body.get("text", ""))):
-        return "Пустая задача"
+    title = str(body.get("title", body.get("text", ""))).strip()
+    description = str(body.get("description", "")).strip()
+    due_local = body.get("due")
+    if len(title) > 500 or len(description) > 2000:
+        return "Название должно быть до 500 символов, описание — до 2000"
+    if not create_task(ptb_app.job_queue, uid, title, description, due_local):
+        return "Укажи название задачи и корректные дату/время"
 
 
 @api
