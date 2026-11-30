@@ -100,19 +100,9 @@
   .composer textarea { resize: vertical; min-height: 54px; max-height: 110px; }
   .composer input::placeholder, .composer textarea::placeholder { color: var(--hint); }
   .composer .schedule { display: flex; align-items: center; gap: 6px; }
-  .composer .schedule-field { position: relative; flex: 1; min-width: 0; }
-  .composer .schedule-field label {
-    position: absolute; z-index: 1; left: 9px; top: 50%; transform: translateY(-50%);
-    color: var(--hint); font-size: 13px; line-height: 1; pointer-events: none;
-    transition: opacity .12s;
-  }
-  .composer .schedule-field:focus-within label,
-  .composer .schedule-field:has(input:not(:placeholder-shown)) label { opacity: 0; }
   .composer .schedule input {
-    display: block; width: 100%; min-width: 0; flex: 1; height: 54px; padding: 11px 9px;
-    font: inherit; font-size: 16px; border-radius: 14px; color: var(--text);
+    min-width: 0; flex: 1; height: 38px; padding: 7px 9px; font-size: 13px; border-radius: 11px;
   }
-  .composer .schedule-field input:valid { color: var(--text); }
   .composer button {
     flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--onaccent);
     display: grid; place-items: center; transition: transform .15s;
@@ -183,14 +173,8 @@
       <input id="inp" placeholder="Название задачи" enterkeyhint="done" maxlength="500" required>
       <textarea id="description" placeholder="Описание (необязательно)" maxlength="2000" rows="2"></textarea>
       <div class="schedule">
-        <div class="schedule-field">
-          <label for="dueDate">Дата</label>
-          <input id="dueDate" type="date" aria-label="Дата">
-        </div>
-        <div class="schedule-field">
-          <label for="dueTime">Время</label>
-          <input id="dueTime" type="time" aria-label="Время">
-        </div>
+        <input id="dueDate" type="date" aria-label="Дата">
+        <input id="dueTime" type="time" aria-label="Время">
         <button type="submit" aria-label="Добавить">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
