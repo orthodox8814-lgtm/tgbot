@@ -77,6 +77,14 @@ CREATE TABLE IF NOT EXISTS tasks(
     done_at INTEGER,
     nags    INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS notes(
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    title   TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
 """)
 # Миграция существующих Railway/SQLite баз без потери задач.
 _task_columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
@@ -707,6 +715,8 @@ def app_state(uid):
         "done": [{"id": t["id"], "text": t["text"], "description": t["description"], "done_at": t["done_at"]} for t in done],
         "streak": calc_streak(uid),
         "focus": focus,
+        "notes": [{ "id": n["id"], "title": n["title"], "content": n["content"], "updated": n["updated"] }
+                  for n in q("SELECT id, title, content, updated FROM notes WHERE chat_id=? ORDER BY updated DESC", uid).fetchall()],
         "now": time.time(),
     }
 
@@ -739,6 +749,38 @@ async def api_add(request, uid, body):
         return "Название должно быть до 500 символов, описание — до 2000"
     if not create_task(ptb_app.job_queue, uid, title, description, due_local):
         return "Укажи название задачи и корректные дату/время"
+
+
+@api
+async def api_add_note(request, uid, body):
+    title = str(body.get("title", "")).strip()
+    content = str(body.get("content", "")).strip()
+    if not title:
+        return "У заметки должно быть название"
+    if len(title) > 200 or len(content) > 20000:
+        return "Название — до 200 символов, текст — до 20000"
+    now = int(time.time())
+    q("INSERT INTO notes(chat_id, title, content, created, updated) VALUES(?, ?, ?, ?, ?)",
+      uid, title, content, now, now)
+
+
+@api
+async def api_update_note(request, uid, body):
+    note_id = int(request.match_info["id"])
+    note = q("SELECT id FROM notes WHERE id=? AND chat_id=?", note_id, uid).fetchone()
+    if not note:
+        return "Заметка не найдена"
+    if request.match_info.get("action") == "delete":
+        q("DELETE FROM notes WHERE id=? AND chat_id=?", note_id, uid)
+        return None
+    title = str(body.get("title", "")).strip()
+    content = str(body.get("content", "")).strip()
+    if not title:
+        return "У заметки должно быть название"
+    if len(title) > 200 or len(content) > 20000:
+        return "Название — до 200 символов, текст — до 20000"
+    q("UPDATE notes SET title=?, content=?, updated=? WHERE id=? AND chat_id=?",
+      title, content, int(time.time()), note_id, uid)
 
 
 @api
@@ -783,6 +825,9 @@ async def start_web():
         web.get("/", index),
         web.get("/api/state", api_state),
         web.post("/api/tasks", api_add),
+        web.post("/api/notes", api_add_note),
+        web.post("/api/notes/{id:\\d+}", api_update_note),
+        web.post("/api/notes/{id:\\d+}/{action:delete}", api_update_note),
         web.post("/api/tasks/{id:\\d+}/{action}", api_task_action),
         web.post("/api/focus/{action:start|stop}", api_focus),
     ])
