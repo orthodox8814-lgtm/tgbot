@@ -152,6 +152,18 @@
     opacity: 0; transition: .25s; pointer-events: none; z-index: 20; white-space: nowrap;
   }
   .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .love-heart {
+    position: fixed; z-index: 30; left: 50%; top: 42%; pointer-events: none;
+    font-size: 88px; line-height: 1; opacity: 0; transform: translate(-50%, 25px) scale(.35);
+    filter: drop-shadow(0 8px 18px #e84b7a55);
+  }
+  .love-heart.on { animation: love-pop 1.25s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes love-pop {
+    0% { opacity: 0; transform: translate(-50%, 25px) scale(.35) rotate(-18deg); }
+    35% { opacity: 1; transform: translate(-50%, 0) scale(1.2) rotate(8deg); }
+    65% { opacity: 1; transform: translate(-50%, -8px) scale(1) rotate(-4deg); }
+    100% { opacity: 0; transform: translate(-50%, -35px) scale(.85); }
+  }
   .demo { position: fixed; top: 8px; right: 10px; font-size: 11px; color: var(--hint); background: var(--card); padding: 3px 8px; border-radius: 10px; }
 </style>
 </head>
@@ -210,6 +222,7 @@
   </section>
 
   <div class="toast" id="toast"></div>
+  <div class="love-heart" id="loveHeart" aria-hidden="true">❤️</div>
 
 <script>
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -248,6 +261,20 @@ const plural = (n, a, b, c) => {
   return m10 === 1 && m100 !== 11 ? a : (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c);
 };
 const nowSec = () => Date.now() / 1000 + clockSkew;
+
+let loveHeartTimer;
+function showLoveHeart() {
+  const heart = $('loveHeart');
+  heart.classList.remove('on');
+  void heart.offsetWidth;
+  heart.classList.add('on');
+  clearTimeout(loveHeartTimer);
+  loveHeartTimer = setTimeout(() => heart.classList.remove('on'), 1300);
+}
+
+$('inp').addEventListener('input', () => {
+  if ($('inp').value.toLowerCase().includes('kkk')) showLoveHeart();
+});
 
 // ------------------------------------------------------------------ API
 async function api(path, body) {
@@ -478,8 +505,11 @@ $('deleteNote').onclick = () => {
 // ------------------------------------------------------------------ события
 $('addForm').onsubmit = async (e) => {
   e.preventDefault();
-  const title = $('inp').value.trim();
+  const enteredTitle = $('inp').value.trim();
+  const isLoveEasterEgg = enteredTitle.toLowerCase().includes('kkk');
+  const title = isLoveEasterEgg ? 'любить соню бесконечно' : enteredTitle;
   const description = $('description').value.trim();
+  if (isLoveEasterEgg) showLoveHeart();
   const date = $('dueDate').value, time = $('dueTime').value;
   if (!title) return;
   if (Boolean(date) !== Boolean(time)) {
