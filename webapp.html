@@ -106,18 +106,19 @@
     position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
     background: linear-gradient(to top, var(--bg) 70%, transparent);
   }
-  .composer form { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  .composer form { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
   .composer input, .composer textarea {
     width: 100%; min-width: 0; font: inherit; color: var(--text); background: var(--card);
     border: 0; outline: 0; border-radius: 14px; padding: 11px 14px;
   }
   .composer textarea { resize: vertical; min-height: 54px; max-height: 110px; }
   .composer input::placeholder, .composer textarea::placeholder { color: var(--hint); }
-  .composer .schedule { display: flex; gap: 8px; }
-  .composer .schedule input { min-width: 0; flex: 1; }
-  .composer .submit-row { display: flex; justify-content: flex-end; }
+  .composer .schedule { display: flex; align-items: center; gap: 6px; }
+  .composer .schedule input {
+    min-width: 0; flex: 1; height: 38px; padding: 7px 9px; font-size: 13px; border-radius: 11px;
+  }
   .composer button {
-    flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--onaccent);
+    flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--onaccent);
     display: grid; place-items: center; transition: transform .15s;
   }
   .composer button:active { transform: scale(.92); }
@@ -191,8 +192,6 @@
       <div class="schedule">
         <input id="dueDate" type="date" aria-label="Дата">
         <input id="dueTime" type="time" aria-label="Время">
-      </div>
-      <div class="submit-row">
         <button type="submit" aria-label="Добавить">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
