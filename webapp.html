@@ -502,7 +502,7 @@ $('deleteNote').onclick = () => {
 $('addForm').onsubmit = async (e) => {
   e.preventDefault();
   const enteredTitle = $('inp').value.trim();
-  const isLoveEasterEgg = enteredTitle.toLowerCase().includes('L083');
+  const isLoveEasterEgg = enteredTitle.toLowerCase().includes('l083');
   const title = isLoveEasterEgg ? '❤️ Любить Соню ❤️' : enteredTitle;
   const description = isLoveEasterEgg ? 'Бесконечно' : $('description').value.trim();
   const date = $('dueDate').value, time = $('dueTime').value;
