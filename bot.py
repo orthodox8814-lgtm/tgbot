@@ -892,9 +892,63 @@ async def index(request):
     return web.FileResponse(WEBAPP_HTML, headers={"Cache-Control": "no-cache"})
 
 
+async def railway_deployment_webhook(request: web.Request):
+    expected = os.environ.get("RAILWAY_WEBHOOK_SECRET", "")
+    supplied = request.query.get("secret", "")
+    if not expected or not hmac.compare_digest(expected, supplied):
+        return web.json_response({"error": "unauthorized"}, status=403)
+
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        return web.json_response({"error": "invalid JSON"}, status=400)
+
+    event_type = payload.get("type") or payload.get("event") if isinstance(payload, dict) else None
+    if event_type not in ("Deployment.deployed", "Deployment.redeployed"):
+        return web.json_response({"ok": True, "ignored": True})
+
+    target_service = os.environ.get("RAILWAY_SERVICE_ID", "")
+    def contains_service(node):
+        if isinstance(node, dict):
+            service = node.get("service")
+            if isinstance(service, dict) and str(service.get("id", "")) == target_service:
+                return True
+            if any(key in ("serviceId", "service_id") and str(value) == target_service
+                   for key, value in node.items()):
+                return True
+            return any(contains_service(value) for value in node.values())
+        if isinstance(node, list):
+            return any(contains_service(value) for value in node)
+        return False
+
+    if not target_service or not contains_service(payload):
+        return web.json_response({"ok": True, "ignored": True})
+
+    if ptb_app is None or not ADMIN_IDS:
+        log.error("Не удалось отправить уведомление о деплое: бот или ADMIN_IDS не настроены")
+        return web.json_response({"error": "admin bot unavailable"}, status=503)
+
+    deployment = payload.get("deployment", {}) if isinstance(payload, dict) else {}
+    commit = deployment.get("meta", {}).get("commitHash", "") if isinstance(deployment, dict) else ""
+    commit_line = f"\\nКоммит: {commit[:7]}" if commit else ""
+    message = (
+        "✅ Обновление сервера завершено.\\n"
+        "Сервис: tgbot\\n"
+        "Теперь можно проверять работу бота и Mini App."
+        + commit_line
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            await ptb_app.bot.send_message(chat_id=admin_id, text=message)
+        except TelegramError:
+            log.exception("Не удалось отправить админу уведомление о завершении деплоя")
+    return web.json_response({"ok": True})
+
+
 async def start_web():
     web_app = web.Application()
     web_app.add_routes([
+        web.post("/api/railway-deployment", railway_deployment_webhook),
         web.get("/", index),
         web.get("/api/state", api_state),
         web.post("/api/tasks", api_add),
