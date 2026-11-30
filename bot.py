@@ -437,6 +437,24 @@ async def delete_duo_warning(ctx: ContextTypes.DEFAULT_TYPE):
         log.info("Не удалось удалить предупреждение Duo: %s", exc)
 
 
+async def delete_task_message(ctx: ContextTypes.DEFAULT_TYPE):
+    """Удаляет сообщение с удалённой задачей через 10 секунд."""
+    data = ctx.job.data
+    try:
+        await ctx.bot.delete_message(chat_id=data["chat_id"], message_id=data["message_id"])
+    except TelegramError as exc:
+        log.info("Не удалось удалить сообщение удалённой задачи: %s", exc)
+
+
+def schedule_task_message_deletion(jq, chat_id, message_id):
+    jq.run_once(
+        delete_task_message,
+        when=10,
+        data={"chat_id": chat_id, "message_id": message_id},
+        name=f"deleted_task_message_{chat_id}_{message_id}",
+    )
+
+
 async def cmd_duo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     chat_id = update.effective_chat.id
@@ -561,7 +579,10 @@ async def cmd_del(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     q("UPDATE tasks SET status='deleted' WHERE id=?", t["id"])
     cancel(ctx.job_queue, f"t{t['id']}")
-    await update.message.reply_text(f"🗑 #{t['id']} удалена.")
+    msg = await update.message.reply_text(
+        f"🗑 <s>#{t['id']} {esc(t['text'])}</s>", parse_mode="HTML"
+    )
+    schedule_task_message_deletion(ctx.job_queue, msg.chat_id, msg.message_id)
 
 
 async def cmd_focus(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -683,6 +704,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         cancel(ctx.job_queue, f"t{tid}")
         await cq.answer("Удалено")
         await cq.edit_message_text(f"🗑 <s>{esc(t['text'])}</s>", parse_mode="HTML")
+        schedule_task_message_deletion(
+            ctx.job_queue, chat_id, cq.message.message_id
+        )
 
 
 # --------------------------------------------------- API для мини-приложения
