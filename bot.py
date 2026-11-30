@@ -654,7 +654,7 @@ def verify_init_data(init_data: str):
 
 def app_state(uid):
     tasks = open_tasks(uid)
-    done = q("SELECT id, text, done_at FROM tasks WHERE chat_id=? AND status='done' AND done_at>=? "
+    done = q("SELECT id, text, description, done_at FROM tasks WHERE chat_id=? AND status='done' AND done_at>=? "
              "ORDER BY done_at DESC", uid, day_start_ts(uid)).fetchall()
     focus = None
     if in_focus(uid):
