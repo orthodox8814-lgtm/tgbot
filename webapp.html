@@ -354,7 +354,7 @@ function render() {
   $('notesTab').classList.toggle('active', activeTab === 'notes');
   if (activeTab === 'notes') renderNotes();
   if (!S.open.length && !doneN) {
-    list.innerHTML = '<div class="empty"><b>☕</b>Добавь первую задачу внизу.<br>Можно со временем: «через 30м отчёт»</div>';
+    list.innerHTML = '<div class="empty">Добавь первую задачу внизу.<br>Можно со временем: «через 30м отчёт»</div>';
   }
   [group('Просрочено', overdue, 'overdue'), group('Сегодня', today), group('Без времени', noTime), group('Позже', later)]
     .forEach((g) => g && list.appendChild(g));
@@ -382,7 +382,7 @@ function renderFocus() {
   $('ringBar').style.strokeDashoffset = RING_C * (1 - left / f.total);
   $('fKind').textContent = ended ? 'Время вышло' : (isBreak ? 'Перерыв' : 'Фокус');
   $('fTask').textContent = f.task ? f.task.text : (isBreak ? 'Отдохни и возвращайся' : 'Просто работай');
-  $('pillText').textContent = (isBreak ? '☕ Перерыв' : '🎯 ') + (f.task && !isBreak ? f.task.text : '');
+  $('pillText').textContent = (isBreak ? 'Перерыв' : '🎯 ') + (f.task && !isBreak ? f.task.text : '');
   $('pillTime').textContent = `${mm}:${ss}`;
 
   if (ended !== lastShownEnded || !$('fBtns').childElementCount) {
