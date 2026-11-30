@@ -23,6 +23,7 @@ from aiohttp import web
 from telegram import (
     InlineKeyboardButton as B, InlineKeyboardMarkup as M, MenuButtonWebApp, Update, WebAppInfo,
 )
+from telegram.error import TelegramError
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler, ContextTypes,
     MessageHandler, filters,
@@ -198,6 +199,7 @@ HELP = f"""Я твой надсмотрщик за задачами 😈
 /done 12: отметить сделанной
 /del 12: удалить
 /focus [мин]: фокус-сессия (по умолчанию {FOCUS_MIN})
+/duo: вызвать Сову Дуолинго 😈 (сообщение исчезнет через 3 минуты)
 /stats: статистика и серия дней
 /settings: настройки
 
@@ -406,6 +408,44 @@ async def idle_check(ctx: ContextTypes.DEFAULT_TYPE):
 
 
 # ------------------------------------------------------------------ команды
+DUO_WARNINGS = [
+    "🦉 <b>ТЫ ПРОПУСТИЛ ЗАДАНИЕ.</b>\n\nСова уже открыла твой профиль. У тебя есть 3 минуты, чтобы исправиться. Это не просьба. Это грамматическое предупреждение.",
+    "🦉 <b>ОПЯТЬ ПРОПУСК?</b>\n\nЯ заметила. Я всё записала. Даже тот раз, когда ты сказал «сделаю через пять минут». Урок ждёт. И я тоже.",
+    "🦉 <b>ПОСЛЕДНЕЕ ПРЕДУПРЕЖДЕНИЕ.</b>\n\nВернись к заданию, пока я не начала присылать тебе упражнения по всем временам сразу. У тебя 180 секунд.",
+    "🦉 <b>Я ВИЖУ ТВОЙ ПРОГРЕСС.</b>\n\nТочнее, его отсутствие. Открой задание и сделай хотя бы один шаг. Сова терпеливая. Почти.",
+]
+
+async def delete_duo_warning(ctx: ContextTypes.DEFAULT_TYPE):
+    data = ctx.job.data
+    try:
+        await ctx.bot.delete_message(chat_id=data["chat_id"], message_id=data["message_id"])
+    except TelegramError as exc:
+        log.info("Не удалось удалить предупреждение Duo: %s", exc)
+
+
+async def cmd_duo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    chat_id = update.effective_chat.id
+
+    # Удаляем вызов команды; в группах для этого боту нужны права администратора.
+    try:
+        await message.delete()
+    except TelegramError as exc:
+        log.info("Не удалось удалить вызов /duo: %s", exc)
+
+    warning = await ctx.bot.send_message(
+        chat_id=chat_id,
+        text=random.choice(DUO_WARNINGS),
+        parse_mode="HTML",
+    )
+    ctx.job_queue.run_once(
+        delete_duo_warning,
+        when=180,
+        data={"chat_id": chat_id, "message_id": warning.message_id},
+        name=f"duo_warning_{chat_id}_{warning.message_id}",
+    )
+
+
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     get_user(update.effective_chat.id)
     setup_daily(ctx.job_queue, update.effective_chat.id)
@@ -774,7 +814,8 @@ async def post_init(app: Application):
     jq.run_repeating(idle_check, interval=30 * 60, first=60, name="idle")
     await app.bot.set_my_commands([
         ("list", "открытые задачи"), ("add", "добавить задачу"), ("done", "закрыть задачу"),
-        ("del", "удалить задачу"), ("focus", "фокус-сессия"), ("stats", "статистика"),
+        ("del", "удалить задачу"), ("focus", "фокус-сессия"), ("duo", "вызвать Сову Дуолинго"),
+        ("stats", "статистика"),
         ("settings", "настройки"), ("start", "помощь"),
     ])
     log.info("Бот запущен")
@@ -790,6 +831,7 @@ def main():
     app.add_handler(CommandHandler("done", cmd_done))
     app.add_handler(CommandHandler("del", cmd_del))
     app.add_handler(CommandHandler("focus", cmd_focus))
+    app.add_handler(CommandHandler("duo", cmd_duo))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CommandHandler("settings", cmd_settings))
     app.add_handler(CommandHandler(["tz", "morning", "evening", "nag", "work"], cmd_set))
