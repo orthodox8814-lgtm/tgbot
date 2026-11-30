@@ -87,7 +87,7 @@
   .note-delete { flex: none; width: 38px; height: 38px; display: grid; place-items: center; color: var(--danger); border-radius: 50%; }
   .note-delete:active { background: color-mix(in srgb, var(--danger) 12%, transparent); }
   .note-delete svg { width: 19px; height: 19px; }
-  body.notes-mode { padding-top: 12px; }
+  body.notes-mode { padding-top: 12px; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   body.notes-mode header { display: none; }
   body.notes-mode .tabs { margin-top: 0; }
   .notes-add { margin-top: 16px; width: 100%; padding: 13px; border-radius: 14px; background: var(--accent); color: var(--onaccent); font-weight: 600; }
