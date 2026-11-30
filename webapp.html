@@ -7,36 +7,33 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
-    --bg0: #ffffff; --text0: #111114; --hint0: #8e8e93; --card0: #f2f2f6; --accent0: #2f7cf6; --onaccent0: #fff;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg0: #0e0e10; --text0: #f2f2f4; --hint0: #8a8a90; --card0: #1b1b1f; --accent0: #4c8dff; }
-  }
-  :root {
-    --bg: var(--tg-theme-bg-color, var(--bg0));
-    --text: var(--tg-theme-text-color, var(--text0));
-    --hint: var(--tg-theme-hint-color, var(--hint0));
-    --card: var(--tg-theme-secondary-bg-color, var(--card0));
-    --accent: var(--tg-theme-button-color, var(--accent0));
-    --onaccent: var(--tg-theme-button-text-color, var(--onaccent0));
-    --danger: var(--tg-theme-destructive-text-color, #e5484d);
-    --radius: 14px;
+    --bg: #111113; --text: #f1f1f1; --hint: #a0a0a5; --card: #202024;
+    --accent: #c5c5ca; --onaccent: #111113; --danger: #e46b72; --radius: 14px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text); }
   body {
+    position: relative; isolation: isolate;
     font: 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-    padding: 20px 18px calc(220px + env(safe-area-inset-bottom));
+    padding: 14px 18px calc(220px + env(safe-area-inset-bottom));
     max-width: 560px; margin: 0 auto; min-height: 100vh;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background-color: #111113;
+    background-image:
+      radial-gradient(ellipse at 18% 22%, #34343855 0 1px, transparent 2px),
+      radial-gradient(ellipse at 82% 68%, #3b3b4050 0 1px, transparent 2px),
+      repeating-linear-gradient(135deg, transparent 0 27px, #34343822 28px 29px, transparent 30px 56px),
+      repeating-linear-gradient(45deg, transparent 0 39px, #29292d28 40px 41px, transparent 42px 80px),
+      radial-gradient(ellipse at center, #202024 0%, #111113 72%);
+    background-size: 46px 46px, 58px 58px, 84px 84px, 112px 112px, 100% 100%;
   }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
-  /* шапка */
-  .date { color: var(--hint); font-size: 14px; text-transform: lowercase; }
-  h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0 14px; }
-  .progress { height: 4px; border-radius: 4px; background: var(--card); overflow: hidden; }
-  .progress > div { height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .5s ease; }
-  .meta { display: flex; justify-content: space-between; color: var(--hint); font-size: 13px; margin-top: 8px; }
+  /* минималистичная шапка */
+  header { margin-bottom: 18px; }
+  .date { color: #d0d0d3; font-size: 14px; font-weight: 600; letter-spacing: .025em; text-transform: lowercase; }
 
   /* баннер фокуса */
   .focus-pill {
@@ -51,11 +48,12 @@
   .group h2 { font-size: 13px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 6px 2px; }
   .group.overdue h2 { color: var(--danger); }
   .task {
-    display: flex; align-items: center; gap: 12px; padding: 12px 2px;
-    border-bottom: 1px solid color-mix(in srgb, var(--hint) 18%, transparent);
+    display: flex; align-items: center; gap: 12px; padding: 12px;
+    margin: 0 0 10px; background: #050505; color: #f5f5f5;
+    border: 1px solid #e8e8e8; border-radius: 13px;
+    box-shadow: 0 5px 16px #00000045;
     transition: opacity .3s, transform .3s;
   }
-  .task:last-child { border-bottom: 0; }
   .check {
     flex: none; width: 24px; height: 24px; border-radius: 50%;
     border: 2px solid color-mix(in srgb, var(--hint) 70%, transparent);
@@ -67,9 +65,9 @@
   .task.completing { opacity: .4; transform: translateX(6px); }
   .body { flex: 1; min-width: 0; }
   .t { overflow-wrap: anywhere; }
-  .task.is-done .t { text-decoration: line-through; color: var(--hint); }
-  .description { color: var(--hint); font-size: 13px; margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .due { font-size: 13px; color: var(--hint); margin-top: 2px; }
+  .task.is-done .t { text-decoration: line-through; color: #929297; }
+  .description { color: #a7a7ac; font-size: 13px; margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .due { font-size: 13px; color: #b7b7bc; margin-top: 2px; }
   .overdue .due { color: var(--danger); }
   .act { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--hint); }
   .act:active { background: var(--card); }
@@ -171,16 +169,13 @@
 <body>
   <header>
     <div class="date" id="date"></div>
-    <h1 id="title">…</h1>
-    <div class="progress"><div id="bar"></div></div>
-    <div class="meta"><span id="doneCount"></span><span id="streak"></span></div>
-    <button class="focus-pill" id="pill"><span id="pillText"></span><span id="pillTime"></span></button>
   </header>
 
   <nav class="tabs" aria-label="Разделы">
     <button class="tab active" id="tasksTab">Задачи</button>
     <button class="tab" id="notesTab">Заметки</button>
   </nav>
+  <button class="focus-pill" id="pill"><span id="pillText"></span><span id="pillTime"></span></button>
 
   <main id="list"></main>
   <section id="notesList" hidden></section>
@@ -360,14 +355,7 @@ function render() {
   const doneN = S.done.length;
 
   $('date').textContent = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-  $('title').textContent = S.open.length === 0
-    ? (doneN ? 'Всё сделано' : 'Чисто. Что дальше?')
-    : todayCount === 0 ? 'На сегодня пусто'
-    : `${todayCount} ${plural(todayCount, 'задача', 'задачи', 'задач')} на сегодня`;
-  const total = doneN + todayCount;
-  $('bar').style.width = total ? (doneN / total * 100) + '%' : '0';
-  $('doneCount').textContent = `Сделано сегодня: ${doneN}`;
-  $('streak').textContent = S.streak ? `🔥 ${S.streak} ${plural(S.streak, 'день', 'дня', 'дней')} подряд` : '';
+
 
   const list = $('list'); list.innerHTML = '';
   document.body.classList.toggle('notes-mode', activeTab === 'notes');
