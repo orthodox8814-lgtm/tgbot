@@ -79,6 +79,22 @@
   .empty { text-align: center; color: var(--hint); margin-top: 70px; }
   .empty b { display: block; font-size: 40px; margin-bottom: 8px; }
   .toggle { color: var(--hint); font-size: 14px; margin-top: 24px; }
+  .tabs { display: flex; gap: 8px; margin: 20px 0 8px; padding: 4px; background: var(--card); border-radius: 14px; }
+  .tab { flex: 1; padding: 10px 12px; border-radius: 11px; color: var(--hint); font-weight: 600; }
+  .tab.active { color: var(--text); background: var(--bg); box-shadow: 0 1px 4px #00000012; }
+  .note-card { padding: 14px; margin-top: 10px; background: var(--card); border-radius: 14px; text-align: left; width: 100%; }
+  .note-title { font-weight: 650; overflow-wrap: anywhere; }
+  .note-preview { color: var(--hint); font-size: 13px; margin-top: 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .notes-add { margin-top: 16px; width: 100%; padding: 13px; border-radius: 14px; background: var(--accent); color: var(--onaccent); font-weight: 600; }
+  .note-editor { position: fixed; inset: 0; z-index: 15; background: var(--bg); padding: 22px 18px calc(22px + env(safe-area-inset-bottom)); display: none; flex-direction: column; gap: 12px; }
+  .note-editor.on { display: flex; }
+  .note-editor input, .note-editor textarea { width: 100%; border: 0; outline: 0; border-radius: 14px; padding: 14px; background: var(--card); color: var(--text); font: inherit; }
+  .note-editor input { font-weight: 650; font-size: 19px; }
+  .note-editor textarea { flex: 1; resize: none; min-height: 180px; line-height: 1.5; }
+  .note-actions { display: flex; gap: 10px; }
+  .note-actions button { flex: 1; padding: 13px; border-radius: 14px; background: var(--card); font-weight: 600; }
+  .note-actions .save { background: var(--accent); color: var(--onaccent); }
+  .note-actions .delete { color: var(--danger); }
 
   /* поле ввода снизу */
   .composer {
@@ -143,7 +159,13 @@
     <button class="focus-pill" id="pill"><span id="pillText"></span><span id="pillTime"></span></button>
   </header>
 
+  <nav class="tabs" aria-label="Разделы">
+    <button class="tab active" id="tasksTab">Задачи</button>
+    <button class="tab" id="notesTab">Заметки</button>
+  </nav>
+
   <main id="list"></main>
+  <section id="notesList" hidden></section>
 
   <div class="composer">
     <form id="addForm" autocomplete="off">
@@ -160,6 +182,16 @@
       </div>
     </form>
   </div>
+
+  <section class="note-editor" id="noteEditor">
+    <button id="closeNote" style="align-self:flex-end;color:var(--hint);padding:4px 0">Закрыть</button>
+    <input id="noteTitle" maxlength="200" placeholder="Название заметки" required>
+    <textarea id="noteContent" maxlength="20000" placeholder="Текст заметки..."></textarea>
+    <div class="note-actions">
+      <button class="delete" id="deleteNote" type="button">Удалить</button>
+      <button class="save" id="saveNote" type="button">Сохранить</button>
+    </div>
+  </section>
 
   <section class="focus" id="focus">
     <button class="hide" id="hideFocus">Свернуть</button>
@@ -186,7 +218,9 @@ const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const RING_C = 2 * Math.PI * 120;
 $('ringBar').style.strokeDasharray = RING_C;
 
-let S = { open: [], done: [], streak: 0, focus: null };
+let S = { open: [], done: [], notes: [], streak: 0, focus: null };
+let activeTab = 'tasks';
+let editingNoteId = null;
 let clockSkew = 0;          // разница часов сервер/клиент
 let focusHidden = false;
 let showDone = false;
@@ -309,6 +343,12 @@ function render() {
   $('streak').textContent = S.streak ? `🔥 ${S.streak} ${plural(S.streak, 'день', 'дня', 'дней')} подряд` : '';
 
   const list = $('list'); list.innerHTML = '';
+  $('list').hidden = activeTab !== 'tasks';
+  $('notesList').hidden = activeTab !== 'notes';
+  document.querySelector('.composer').hidden = activeTab !== 'tasks';
+  $('tasksTab').classList.toggle('active', activeTab === 'tasks');
+  $('notesTab').classList.toggle('active', activeTab === 'notes');
+  if (activeTab === 'notes') renderNotes();
   if (!S.open.length && !doneN) {
     list.innerHTML = '<div class="empty"><b>☕</b>Добавь первую задачу внизу.<br>Можно со временем: «через 30м отчёт»</div>';
   }
@@ -362,6 +402,64 @@ function renderFocus() {
 $('hideFocus').onclick = () => { focusHidden = true; renderFocus(); };
 $('pill').onclick = () => { focusHidden = false; renderFocus(); };
 
+function renderNotes() {
+  const root = $('notesList'); root.innerHTML = '';
+  const add = document.createElement('button');
+  add.className = 'notes-add'; add.textContent = '+ Новая заметка';
+  add.onclick = () => openNote(null);
+  root.appendChild(add);
+  if (!S.notes.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.innerHTML = '<b>📝</b>Здесь пока нет заметок.<br>Создай первую — её можно будет открыть и редактировать.';
+    root.appendChild(empty);
+    return;
+  }
+  S.notes.forEach((note) => {
+    const card = document.createElement('button');
+    card.className = 'note-card';
+    const title = document.createElement('div'); title.className = 'note-title'; title.textContent = note.title;
+    const preview = document.createElement('div'); preview.className = 'note-preview';
+    preview.textContent = note.content || 'Пустая заметка';
+    card.append(title, preview);
+    card.onclick = () => openNote(note);
+    root.appendChild(card);
+  });
+}
+
+function openNote(note) {
+  editingNoteId = note ? note.id : null;
+  $('noteTitle').value = note ? note.title : '';
+  $('noteContent').value = note ? note.content : '';
+  $('deleteNote').hidden = !note;
+  $('noteEditor').classList.add('on');
+  $('noteTitle').focus();
+}
+
+$('tasksTab').onclick = () => { activeTab = 'tasks'; render(); };
+$('notesTab').onclick = () => { activeTab = 'notes'; render(); };
+$('closeNote').onclick = () => $('noteEditor').classList.remove('on');
+
+$('saveNote').onclick = async () => {
+  const title = $('noteTitle').value.trim(), content = $('noteContent').value;
+  if (!title) { toast('Введи название заметки'); $('noteTitle').focus(); return; }
+  const path = editingNoteId === null ? '/api/notes' : '/api/notes/' + editingNoteId;
+  if (await call(path, { title, content })) {
+    $('noteEditor').classList.remove('on');
+    haptic('ok');
+  }
+};
+
+$('deleteNote').onclick = () => {
+  if (editingNoteId === null) return;
+  confirmAsk('Удалить заметку?', async () => {
+    if (await call('/api/notes/' + editingNoteId + '/delete', {})) {
+      $('noteEditor').classList.remove('on');
+      editingNoteId = null;
+    }
+  });
+};
+
 // ------------------------------------------------------------------ события
 $('addForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -402,7 +500,10 @@ let demo;
 function demoApi(path, body) {
   const t0 = Date.now() / 1000;
   if (!demo) {
-    demo = { id: 10, focus: null, streak: 4, open: [
+    demo = { id: 10, noteId: 2, notes: [
+      { id: 1, title: 'Идеи для проекта', content: 'Собрать основные мысли и наметить следующие шаги.' },
+      { id: 2, title: 'Список покупок', content: 'Хлеб\nМолоко\nКофе' },
+    ], focus: null, streak: 4, open: [
       { id: 1, text: 'Ответить на письма клиентов', description: 'Подготовить ответы и проверить вложения', due: t0 - 1800 },
       { id: 2, text: 'Созвон с командой', description: 'Обсудить план на неделю', due: t0 + 3 * 3600 },
       { id: 3, text: 'Дописать отчёт за ноябрь', description: '', due: null },
@@ -411,7 +512,13 @@ function demoApi(path, body) {
   }
   const find = (id) => demo.open.find((t) => t.id === id);
   let m;
-  if (path === '/api/tasks') {
+  if (path === '/api/notes') {
+    demo.notes.unshift({ id: ++demo.noteId, title: String(body.title || ''), content: String(body.content || '') });
+  } else if ((m = path.match(/^\/api\/notes\/(\d+)(?:\/(delete))?$/))) {
+    const noteId = +m[1], note = demo.notes.find((n) => n.id === noteId);
+    if (m[2] === 'delete') demo.notes = demo.notes.filter((n) => n.id !== noteId);
+    else if (note) { note.title = String(body.title || ''); note.content = String(body.content || ''); }
+  } else if (path === '/api/tasks') {
     const text = String(body.title || body.text || '').trim();
     const due = body.due ? new Date(body.due).getTime() / 1000 : null;
     demo.open.push({ id: ++demo.id, text, description: String(body.description || ''), due });
@@ -428,7 +535,7 @@ function demoApi(path, body) {
   if (demo.focus && demo.focus.until <= t0 - 1) demo.focus = null;
   return Promise.resolve(JSON.parse(JSON.stringify({
     open: demo.open.slice().sort((a, b) => (a.due == null) - (b.due == null) || (a.due || 0) - (b.due || 0)),
-    done: demo.done, streak: demo.streak, focus: demo.focus, now: t0,
+    done: demo.done, notes: demo.notes, streak: demo.streak, focus: demo.focus, now: t0,
   })));
 }
 
