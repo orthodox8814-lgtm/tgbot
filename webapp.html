@@ -7,7 +7,7 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
-    --bg: #111113; --text: #f1f1f1; --hint: #a0a0a5; --card: #202024;
+    --bg: #000000; --text: #f1f1f1; --hint: #a0a0a5; --card: #202024;
     --accent: #c5c5ca; --onaccent: #111113; --danger: #e46b72; --radius: 14px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -20,14 +20,13 @@
   }
   body::before {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background-color: #111113;
+    background-color: #000000;
     background-image:
-      radial-gradient(ellipse at 18% 22%, #34343855 0 1px, transparent 2px),
-      radial-gradient(ellipse at 82% 68%, #3b3b4050 0 1px, transparent 2px),
-      repeating-linear-gradient(135deg, transparent 0 27px, #34343822 28px 29px, transparent 30px 56px),
-      repeating-linear-gradient(45deg, transparent 0 39px, #29292d28 40px 41px, transparent 42px 80px),
-      radial-gradient(ellipse at center, #202024 0%, #111113 72%);
-    background-size: 46px 46px, 58px 58px, 84px 84px, 112px 112px, 100% 100%;
+      radial-gradient(circle at 18% 22%, #77777770 0 1px, transparent 1.8px),
+      radial-gradient(circle at 82% 68%, #77777760 0 1px, transparent 1.8px),
+      repeating-linear-gradient(135deg, transparent 0 27px, #77777735 28px 29px, transparent 30px 56px),
+      repeating-linear-gradient(45deg, transparent 0 39px, #66666630 40px 41px, transparent 42px 80px);
+    background-size: 46px 46px, 58px 58px, 84px 84px, 112px 112px;
   }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
