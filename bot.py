@@ -62,7 +62,7 @@ FOCUS_MIN = 25
 IDLE_HOURS = 2  # сколько часов без закрытых задач в рабочее время = повод пнуть
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "").rstrip("/")  # публичный https-адрес мини-приложения
 WEB_PORT = int(os.environ.get("WEB_PORT", "8080"))
-DEPLOY_WEBHOOK_SECRET = os.environ.get("DEPLOY_WEBHOOK_SECRET", "")
+ADMIN_IDS = {int(value) for value in os.environ.get("ADMIN_IDS", "").replace(" ", "").split(",") if value.isdigit()}
 WEBAPP_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp.html")
 
 # ---------------------------------------------------------------- база данных
@@ -457,6 +457,39 @@ def schedule_task_message_deletion(jq, chat_id, message_id):
         when=10,
         data={"chat_id": chat_id, "message_id": message_id},
         name=f"deleted_task_message_{chat_id}_{message_id}",
+    )
+
+
+async def cmd_broadcast(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    if not ADMIN_IDS or user_id not in ADMIN_IDS:
+        await update.effective_message.reply_text("⛔ Эта команда доступна только администратору.")
+        return
+
+    message = " ".join(ctx.args).strip()
+    if not message:
+        await update.effective_message.reply_text(
+            "Напиши текст после команды.\nПример: /broadcast Всем привет! Важное объявление."
+        )
+        return
+    if len(message) > 4000:
+        await update.effective_message.reply_text("Сообщение слишком длинное: максимум 4000 символов.")
+        return
+
+    recipients = [row["chat_id"] for row in q("SELECT chat_id FROM users").fetchall()]
+    sent = 0
+    failed = 0
+    for chat_id in recipients:
+        try:
+            await ctx.bot.send_message(chat_id=chat_id, text=message)
+            sent += 1
+        except TelegramError as exc:
+            failed += 1
+            log.info("Не удалось отправить рассылку в чат %s: %s", chat_id, exc)
+        await asyncio.sleep(0.05)
+
+    await update.effective_message.reply_text(
+        f"📣 Рассылка завершена.\nУспешно отправлено: {sent}\nНе доставлено: {failed}"
     )
 
 
@@ -855,42 +888,6 @@ async def api_focus(request, uid, body):
             schedule_task(jq, f["task"], time.time() + get_user(uid)["nag"] * 60)
 
 
-async def deploy_notification(request):
-    if not DEPLOY_WEBHOOK_SECRET:
-        return web.json_response({"error": "webhook is not configured"}, status=503)
-    supplied = request.headers.get("X-Deploy-Secret", "")
-    if not hmac.compare_digest(supplied, DEPLOY_WEBHOOK_SECRET):
-        return web.json_response({"error": "forbidden"}, status=403)
-
-    try:
-        payload = await request.json()
-    except (ValueError, TypeError):
-        return web.json_response({"error": "invalid JSON"}, status=400)
-
-    commit_message = str(payload.get("message", "")).strip()[:1500]
-    commit_url = str(payload.get("url", "")).strip()
-    if not commit_message:
-        commit_message = "В боте установлено обновление."
-    text = "🛠 <b>Бот обновился!</b>\n\n" + esc(commit_message)
-    if commit_url.startswith("https://github.com/"):
-        text += "\n\n" + esc(commit_url)
-
-    recipients = [row["chat_id"] for row in q("SELECT chat_id FROM users").fetchall()]
-    sent = 0
-    failed = 0
-    for chat_id in recipients:
-        try:
-            await ptb_app.bot.send_message(chat_id, text, parse_mode="HTML", disable_web_page_preview=True)
-            sent += 1
-        except TelegramError as exc:
-            failed += 1
-            log.info("Не удалось отправить уведомление об обновлении в чат %s: %s", chat_id, exc)
-        await asyncio.sleep(0.05)
-
-    log.info("Рассылка об обновлении завершена: отправлено %s, ошибок %s", sent, failed)
-    return web.json_response({"sent": sent, "failed": failed})
-
-
 async def index(request):
     return web.FileResponse(WEBAPP_HTML, headers={"Cache-Control": "no-cache"})
 
@@ -899,7 +896,6 @@ async def start_web():
     web_app = web.Application()
     web_app.add_routes([
         web.get("/", index),
-        web.post("/api/deploy-notification", deploy_notification),
         web.get("/api/state", api_state),
         web.post("/api/tasks", api_add),
         web.post("/api/notes", api_add_note),
@@ -954,6 +950,7 @@ def main():
     app.add_handler(CommandHandler("del", cmd_del))
     app.add_handler(CommandHandler("focus", cmd_focus))
     app.add_handler(CommandHandler("duo", cmd_duo))
+    app.add_handler(CommandHandler("broadcast", cmd_broadcast))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CommandHandler("settings", cmd_settings))
     app.add_handler(CommandHandler(["tz", "morning", "evening", "nag", "work"], cmd_set))
