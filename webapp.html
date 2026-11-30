@@ -99,12 +99,20 @@
   }
   .composer textarea { resize: vertical; min-height: 54px; max-height: 110px; }
   .composer input::placeholder, .composer textarea::placeholder { color: var(--hint); }
-  .composer .schedule { display: flex; align-items: flex-end; gap: 8px; }
-  .composer .schedule-field { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
-  .composer .schedule-field label { padding-left: 3px; color: var(--hint); font-size: 11px; line-height: 1.2; }
-  .composer .schedule input {
-    width: 100%; min-width: 0; height: 38px; padding: 7px 9px; font-size: 13px; border-radius: 11px;
+  .composer .schedule { display: flex; align-items: center; gap: 6px; }
+  .composer .schedule-field { position: relative; flex: 1; min-width: 0; }
+  .composer .schedule-field label {
+    position: absolute; z-index: 1; left: 9px; top: 50%; transform: translateY(-50%);
+    color: var(--hint); font-size: 13px; line-height: 1; pointer-events: none;
+    transition: opacity .12s;
   }
+  .composer .schedule-field:focus-within label,
+  .composer .schedule-field:has(input:not(:placeholder-shown)) label { opacity: 0; }
+  .composer .schedule input {
+    display: block; width: 100%; min-width: 0; flex: 1; height: 54px; padding: 11px 9px;
+    font: inherit; font-size: 16px; border-radius: 14px; color: var(--text);
+  }
+  .composer .schedule-field input:valid { color: var(--text); }
   .composer button {
     flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--onaccent);
     display: grid; place-items: center; transition: transform .15s;
