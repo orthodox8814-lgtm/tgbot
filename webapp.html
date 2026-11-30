@@ -82,9 +82,14 @@
   .tabs { display: flex; gap: 8px; margin: 20px 0 8px; padding: 4px; background: var(--card); border-radius: 14px; }
   .tab { flex: 1; padding: 10px 12px; border-radius: 11px; color: var(--hint); font-weight: 600; }
   .tab.active { color: var(--text); background: var(--bg); box-shadow: 0 1px 4px #00000012; }
-  .note-card { padding: 14px; margin-top: 10px; background: var(--card); border-radius: 14px; text-align: left; width: 100%; }
-  .note-title { font-weight: 650; overflow-wrap: anywhere; }
-  .note-preview { color: var(--hint); font-size: 13px; margin-top: 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .note-item { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 0 8px 0 14px; background: var(--card); border-radius: 14px; }
+  .note-open { flex: 1; min-width: 0; padding: 15px 0; text-align: left; font-weight: 650; overflow-wrap: anywhere; }
+  .note-delete { flex: none; width: 38px; height: 38px; display: grid; place-items: center; color: var(--danger); border-radius: 50%; }
+  .note-delete:active { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+  .note-delete svg { width: 19px; height: 19px; }
+  body.notes-mode { padding-top: 12px; }
+  body.notes-mode header { display: none; }
+  body.notes-mode .tabs { margin-top: 0; }
   .notes-add { margin-top: 16px; width: 100%; padding: 13px; border-radius: 14px; background: var(--accent); color: var(--onaccent); font-weight: 600; }
   .note-editor { position: fixed; inset: 0; z-index: 15; background: var(--bg); padding: 22px 18px calc(22px + env(safe-area-inset-bottom)); display: none; flex-direction: column; gap: 12px; }
   .note-editor.on { display: flex; }
@@ -343,6 +348,7 @@ function render() {
   $('streak').textContent = S.streak ? `🔥 ${S.streak} ${plural(S.streak, 'день', 'дня', 'дней')} подряд` : '';
 
   const list = $('list'); list.innerHTML = '';
+  document.body.classList.toggle('notes-mode', activeTab === 'notes');
   $('list').hidden = activeTab !== 'tasks';
   $('notesList').hidden = activeTab !== 'notes';
   document.querySelector('.composer').hidden = activeTab !== 'tasks';
@@ -416,14 +422,23 @@ function renderNotes() {
     return;
   }
   S.notes.forEach((note) => {
-    const card = document.createElement('button');
-    card.className = 'note-card';
-    const title = document.createElement('div'); title.className = 'note-title'; title.textContent = note.title;
-    const preview = document.createElement('div'); preview.className = 'note-preview';
-    preview.textContent = note.content || 'Пустая заметка';
-    card.append(title, preview);
-    card.onclick = () => openNote(note);
-    root.appendChild(card);
+    const item = document.createElement('div');
+    item.className = 'note-item';
+    const open = document.createElement('button');
+    open.className = 'note-open';
+    open.textContent = note.title;
+    open.setAttribute('aria-label', 'Открыть заметку: ' + note.title);
+    open.onclick = () => openNote(note);
+    const del = document.createElement('button');
+    del.className = 'note-delete';
+    del.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg>';
+    del.setAttribute('aria-label', 'Удалить заметку: ' + note.title);
+    del.onclick = () => confirmAsk('Удалить заметку «' + note.title + '»?', () => {
+      haptic();
+      call('/api/notes/' + note.id + '/delete', {});
+    });
+    item.append(open, del);
+    root.appendChild(item);
   });
 }
 
