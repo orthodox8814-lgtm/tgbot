@@ -68,6 +68,7 @@
   .body { flex: 1; min-width: 0; }
   .t { overflow-wrap: anywhere; }
   .task.is-done .t { text-decoration: line-through; color: var(--hint); }
+  .description { color: var(--hint); font-size: 13px; margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .due { font-size: 13px; color: var(--hint); margin-top: 2px; }
   .overdue .due { color: var(--danger); }
   .act { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--hint); }
@@ -84,12 +85,16 @@
     position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
     background: linear-gradient(to top, var(--bg) 70%, transparent);
   }
-  .composer form { max-width: 560px; margin: 0 auto; display: flex; gap: 8px; }
-  .composer input {
-    flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--card);
-    border: 0; outline: 0; border-radius: 22px; padding: 12px 16px;
+  .composer form { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  .composer input, .composer textarea {
+    width: 100%; min-width: 0; font: inherit; color: var(--text); background: var(--card);
+    border: 0; outline: 0; border-radius: 14px; padding: 11px 14px;
   }
-  .composer input::placeholder { color: var(--hint); }
+  .composer textarea { resize: vertical; min-height: 54px; max-height: 110px; }
+  .composer input::placeholder, .composer textarea::placeholder { color: var(--hint); }
+  .composer .schedule { display: flex; gap: 8px; }
+  .composer .schedule input { min-width: 0; flex: 1; }
+  .composer .submit-row { display: flex; justify-content: flex-end; }
   .composer button {
     flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--onaccent);
     display: grid; place-items: center; transition: transform .15s;
@@ -142,10 +147,17 @@
 
   <div class="composer">
     <form id="addForm" autocomplete="off">
-      <input id="inp" placeholder="15:30 позвонить клиенту" enterkeyhint="done" maxlength="500">
-      <button type="submit" aria-label="Добавить">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
+      <input id="inp" placeholder="Название задачи" enterkeyhint="done" maxlength="500" required>
+      <textarea id="description" placeholder="Описание (необязательно)" maxlength="2000" rows="2"></textarea>
+      <div class="schedule">
+        <input id="dueDate" type="date" aria-label="Дата">
+        <input id="dueTime" type="time" aria-label="Время">
+      </div>
+      <div class="submit-row">
+        <button type="submit" aria-label="Добавить">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
     </form>
   </div>
 
@@ -240,6 +252,10 @@ function taskRow(t, opts = {}) {
   const body = document.createElement('div'); body.className = 'body';
   const txt = document.createElement('div'); txt.className = 't'; txt.textContent = t.text;
   body.appendChild(txt);
+  if (t.description) {
+    const desc = document.createElement('div'); desc.className = 'description'; desc.textContent = t.description;
+    body.appendChild(desc);
+  }
   if (t.due && !opts.done) {
     const due = document.createElement('div'); due.className = 'due'; due.textContent = fmtDue(t.due);
     body.appendChild(due);
@@ -349,11 +365,26 @@ $('pill').onclick = () => { focusHidden = false; renderFocus(); };
 // ------------------------------------------------------------------ события
 $('addForm').onsubmit = async (e) => {
   e.preventDefault();
-  const text = $('inp').value.trim();
-  if (!text) return;
+  const title = $('inp').value.trim();
+  const description = $('description').value.trim();
+  const date = $('dueDate').value, time = $('dueTime').value;
+  if (!title) return;
+  if (Boolean(date) !== Boolean(time)) {
+    toast('Укажи и дату, и время');
+    return;
+  }
+  const due = date && time ? date + 'T' + time : null;
   haptic();
   $('inp').value = '';
-  if (!(await call('/api/tasks', { text }))) $('inp').value = text;
+  $('description').value = '';
+  $('dueDate').value = '';
+  $('dueTime').value = '';
+  if (!(await call('/api/tasks', { title, description, due }))) {
+    $('inp').value = title;
+    $('description').value = description;
+    $('dueDate').value = date;
+    $('dueTime').value = time;
+  }
 };
 
 function confirmAsk(msg, fn) {
@@ -372,24 +403,18 @@ function demoApi(path, body) {
   const t0 = Date.now() / 1000;
   if (!demo) {
     demo = { id: 10, focus: null, streak: 4, open: [
-      { id: 1, text: 'Ответить на письма клиентов', due: t0 - 1800 },
-      { id: 2, text: 'Созвон с командой', due: t0 + 3 * 3600 },
-      { id: 3, text: 'Дописать отчёт за ноябрь', due: null },
-      { id: 4, text: 'Сходить в зал', due: t0 + 26 * 3600 },
-    ], done: [{ id: 5, text: 'Разобрать задачи на неделю', done_at: t0 - 7200 }] };
+      { id: 1, text: 'Ответить на письма клиентов', description: 'Подготовить ответы и проверить вложения', due: t0 - 1800 },
+      { id: 2, text: 'Созвон с командой', description: 'Обсудить план на неделю', due: t0 + 3 * 3600 },
+      { id: 3, text: 'Дописать отчёт за ноябрь', description: '', due: null },
+      { id: 4, text: 'Сходить в зал', description: '', due: t0 + 26 * 3600 },
+    ], done: [{ id: 5, text: 'Разобрать задачи на неделю', description: '', done_at: t0 - 7200 }] };
   }
   const find = (id) => demo.open.find((t) => t.id === id);
   let m;
   if (path === '/api/tasks') {
-    let text = body.text, due = null;
-    if ((m = text.match(/^(?:через\s+)?(\d+)\s*(м|мин\S*|ч|час\S*)\s+(.+)$/i))) {
-      due = t0 + +m[1] * (m[2][0].toLowerCase() === 'ч' ? 3600 : 60); text = m[3];
-    } else if ((m = text.match(/^(\d{1,2}):(\d{2})\s+(.+)$/))) {
-      const d = new Date(); d.setHours(+m[1], +m[2], 0, 0);
-      if (d.getTime() / 1000 <= t0) d.setDate(d.getDate() + 1);
-      due = d.getTime() / 1000; text = m[3];
-    }
-    demo.open.push({ id: ++demo.id, text, due });
+    const text = String(body.title || body.text || '').trim();
+    const due = body.due ? new Date(body.due).getTime() / 1000 : null;
+    demo.open.push({ id: ++demo.id, text, description: String(body.description || ''), due });
   } else if ((m = path.match(/^\/api\/tasks\/(\d+)\/(\w+)$/))) {
     const t = find(+m[1]);
     if (m[2] === 'done') {
